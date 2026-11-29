@@ -465,6 +465,38 @@ impl HostBridge {
         }
         Ok(value)
     }
+    pub(super) async fn read_credits(
+        &self,
+        target: Option<(Uuid, Uuid)>,
+    ) -> Result<super::credits_generated::CreditView, HostBridgeError> {
+        let path = target.map_or_else(
+            || "/v1/credits/account".to_owned(),
+            |(thread, turn)| format!("/v1/credits/threads/{thread}/turns/{turn}"),
+        );
+        let response = self
+            .authorized_request(Method::GET, &path)
+            .await?
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+            .map_err(|_| transport_error())?;
+        if response.status() != StatusCode::OK {
+            return Err(parse_rejection(response).await);
+        }
+        validate_no_store(response.headers())?;
+        let value: super::credits_generated::CreditView =
+            serde_json::from_slice(&read_limited(response, 4096).await?)
+                .map_err(|_| protocol_error())?;
+        if value.revision < 1
+            || value.points_hundredths.is_some_and(|v| v < 0)
+            || (value.state == super::credits_generated::CreditState::Settled)
+                != value.points_hundredths.is_some()
+        {
+            return Err(protocol_error());
+        }
+        Ok(value)
+    }
+
     pub(crate) async fn read_native_turn_timing(
         &self,
         session: Uuid,

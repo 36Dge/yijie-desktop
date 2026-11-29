@@ -685,6 +685,10 @@ if [[ "$reopen_app" == "false" ]]; then
       bash "$workspace_root/yijie-connectors/scripts/build-market-worker.sh"
     fi
   fi
+  if [[ "$development_app" == "true" ]]; then
+    (cd "$workspace_root/yijie-api" && go build -trimpath -o "$(dirname "$host_binary")/yijie-turn-credits" ./cmd/turn-credits)
+    workflow_environment+=("YIJIE_CREDIT_DSN_FILE=$workspace_root/yijie-infra/environments/local/generated/builtin-web/postgres-dsn")
+  fi
   if [[ "$build_host" == "true" ]]; then
   (
     cd "$host_root"

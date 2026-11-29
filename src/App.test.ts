@@ -3,11 +3,14 @@
 import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { Storage as TestStorage } from "happy-dom";
 import { defineComponent, h, inject } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAT_NEW_DRAFT_TARGET } from "./domain/chat-ipc";
 import { useChatStore } from "./stores/chat.store";
 import { useSidebarStore } from "./stores/sidebar.store";
+import { THEME_STORAGE_KEY } from "./api/desktop-theme";
+import { useThemeStore } from "./stores/theme.store";
 import YjAppShell from "./components/yijie/YjAppShell.vue";
 import App from "./App.vue";
 import { CHAT_AUTHORITY_RETRY_KEY } from "./authorization/chat-authority-recovery";
@@ -38,6 +41,49 @@ afterEach(() => {
 });
 
 describe("App chat route synchronization", () => {
+  it("applies persistent light, dark and system appearances to the live app", async () => {
+    vi.stubGlobal("localStorage", new TestStorage());
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "#000000" }));
+    const media = Object.assign(new EventTarget(), { matches: false });
+    function systemChange(dark: boolean) {
+      media.matches = dark;
+      media.dispatchEvent(Object.assign(new Event("change"), { matches: dark }));
+    }
+    vi.stubGlobal("matchMedia", () => media);
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: "/chat", component: { template: '<input aria-label="当前草稿" />' } },
+      { path: "/settings", component: { template: "<div />" } },
+    ] });
+    await router.push("/chat");
+    window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    const pinia = createPinia();
+    const wrapper = mount(App, { global: { plugins: [pinia, router] } });
+    try {
+      const store = useThemeStore(pinia);
+      const input = wrapper.get('[aria-label="当前草稿"]').element;
+      const appearance = () => document.documentElement.dataset.theme;
+      expect(appearance()).toBe("dark");
+      store.setMode("light");
+      systemChange(true);
+      expect(appearance()).toBe("light");
+      store.setMode("auto");
+      expect(appearance()).toBe("dark");
+      systemChange(false);
+      expect(appearance()).toBe("light");
+      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("auto");
+      window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+      window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY }));
+      expect(appearance()).toBe("dark");
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+      window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY }));
+      expect(store.mode).toBe("auto");
+      expect(appearance()).toBe("light");
+      expect(wrapper.get('[aria-label="当前草稿"]').element).toBe(input);
+    } finally {
+      wrapper.unmount();
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+    }
+  });
   it("uses one titlebar toggle across chat and business routes while preserving content and preference", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);

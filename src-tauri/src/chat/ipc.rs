@@ -8754,6 +8754,32 @@ pub async fn chat_submit_turn_v2(
 }
 
 #[tauri::command]
+pub async fn chat_read_credits_v1(
+    request: Value,
+    chat_runtime: State<'_, ChatRuntime>,
+) -> Result<CommandResponse<super::credits_generated::CreditView>, ChatIpcError> {
+    let parsed: CommandRequest<Option<super::turn_timing_generated::TurnTimingRequest>> =
+        decode_request(request)?;
+    if !crate::local_profile::LocalRuntimeProfile::from_environment()
+        .is_ok_and(|p| p.is_demo_fast())
+    {
+        return Err(ChatIpcError::request_invalid(Some(parsed.request_id)));
+    }
+    let target = parsed.payload.map(|t| (t.session_id, t.turn_id));
+    if target.is_some_and(|(s, t)| s.is_nil() || t.is_nil()) {
+        return Err(ChatIpcError::request_invalid(Some(parsed.request_id)));
+    }
+    let (app, _, manager) = offline_applications(&chat_runtime, parsed.request_id).await?;
+    let host = chat_runtime.host_bridge.lock().await.clone();
+    let auth = AuthorizedConversationApplication::new(app.with_history_host(host), manager);
+    let view = auth
+        .read_credits(parsed.context_id, target)
+        .await
+        .map_err(|e| map_chat_error(e, Some(parsed.request_id)))?;
+    Ok(CommandResponse::new(parsed.request_id, view))
+}
+
+#[tauri::command]
 pub async fn chat_read_turn_timing_v1(
     request: Value,
     chat_runtime: State<'_, ChatRuntime>,

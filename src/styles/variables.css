@@ -111,6 +111,18 @@
   --yj-color-chat-expert-chip-border: color-mix(in srgb, var(--yj-color-border-default) 35%, var(--yj-color-bg-card));
 
   --yj-color-border-subtle: #eceef0;
+  --yj-color-settings-surface: #ffffffd9;
+  --yj-color-settings-ink: #000000eb;
+  --yj-color-settings-toast-success: #39d47f;
+  --yj-color-about-mask: rgb(0 0 0 / 21%);
+  --yj-about-surface: linear-gradient(180deg, #efeeee, #faf9f8 52%, #fcfbfa);
+  --yj-color-settings-selected: #16a34a;
+  --yj-color-settings-muted: #0006;
+  --yj-color-settings-chevron: #0009;
+  --yj-color-settings-divider: #00000017;
+  --yj-color-settings-hover: #0000000a;
+  --yj-color-settings-pressed: #00000014;
+  --yj-color-settings-shadow: #0000002b;
   --yj-color-border-default: #e2e5e8;
   --yj-color-border-strong: #b8bec5;
   --yj-color-border-control: #8c939b;
@@ -232,10 +244,13 @@
   --yj-shadow-xs: none;
   --yj-shadow-card: none;
   --yj-shadow-popover: 0 6px 20px rgba(37, 40, 43, 0.10);
+  --yj-shadow-settings-popover: 0 0 1px var(--yj-color-settings-shadow), 0 8px 32px -8px var(--yj-color-settings-shadow);
   --yj-shadow-modal: var(--yj-shadow-popover);
   --yj-shadow-chat-composer: 0 4px 16px rgba(37, 40, 43, 0.05);
 
   --yj-motion-fast: 120ms;
+  --yj-motion-settings-slide: 138ms cubic-bezier(0, 0, 0, 1);
+  --yj-motion-settings-fade: 75ms ease-out;
   --yj-motion-base: 180ms;
   --yj-motion-slow: 240ms;
   --yj-motion-sidebar-title-delay: 500ms;
@@ -252,6 +267,13 @@
   --yj-layout-window-min-height: 760px;
   --yj-layout-sidebar-expanded: 256px;
   --yj-layout-sidebar-collapsed: 72px;
+  --yj-layout-settings-popover-width: 252px;
+  --yj-settings-option-min-height: 34px;
+  --yj-radius-settings-popover: 20px;
+  --yj-blur-settings-popover: 25px;
+  --yj-settings-divider-width: 0.5px;
+  --yj-font-size-settings-status: 13px;
+  --yj-size-settings-avatar: 28px;
   --yj-layout-titlebar-height: var(--yj-space-8);
   --yj-layout-titlebar-controls-inset: calc(var(--yj-space-16) + var(--yj-space-8));
   --yj-layout-form-max: 960px;
@@ -439,6 +461,17 @@
   --yj-color-skill-pill-hover: var(--yj-color-control-pressed);
 
   --yj-color-border-subtle: #30363d;
+  --yj-color-settings-surface: #333333d9;
+  --yj-color-settings-ink: #ffffffeb;
+  --yj-color-settings-selected: #4ade80;
+  --yj-color-about-mask: rgb(0 0 0 / 42%);
+  --yj-about-surface: linear-gradient(180deg, #313336, #292b2d 52%, #27292b);
+  --yj-color-settings-muted: #ffffff7a;
+  --yj-color-settings-chevron: #ffffffad;
+  --yj-color-settings-divider: #ffffff1f;
+  --yj-color-settings-hover: #ffffff14;
+  --yj-color-settings-pressed: #fff3;
+  --yj-color-settings-shadow: #0000007a;
   --yj-color-border-default: #414850;
   --yj-color-border-strong: #69717b;
   --yj-color-border-control: #6a727c;

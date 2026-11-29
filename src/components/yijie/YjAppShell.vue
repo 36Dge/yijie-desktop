@@ -134,7 +134,6 @@ function recoverCurrentNewTask(): void {
   top: 0;
   left: 0;
   width: calc(var(--yj-layout-titlebar-controls-inset) + var(--yj-space-8));
-  z-index: var(--yj-z-window-controls);
 }
 
 .yj-app-shell--chat.yj-app-shell--fullscreen :deep(.yj-window-titlebar) {

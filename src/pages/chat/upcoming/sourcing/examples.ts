@@ -12,7 +12,7 @@ function product(id: string, name: string, feature: string, budget: number, deta
 
 // All amounts are local example assumptions in CNY per unit.
 export const products = {
-  sweaterBlue: product("sweater-blue-cable", "雾蓝绞花圆领毛衣", "细绞花 · 罗纹下摆", 46),
+  sweaterRelaxed: product("sweater-cream-relaxed-portrait", "浅米色宽松圆领毛衣", "落肩长袖 · 罗纹袖口", 46),
   sweaterCream: product("sweater-cream-cable", "米白菱纹绞花毛衣", "菱形绞花 · 宽松长袖", 59),
   sweaterBow: product("sweater-red-bow", "红色系带 V 领毛衣", "前襟蝴蝶结 · 短衣长", 48),
   sweaterIvory: product("sweater-ivory-turtleneck", "象牙白高领毛衣", "翻折高领 · 修身长袖", 40),
@@ -75,9 +75,9 @@ export const selectionScenes: SelectionScene[] = [
     id: "full", label: "全量", detail: "从市场机会到逐站核对",
     premise: "以女式毛衣为例，从通勤、叠穿需求出发，筛选款式、核对货源，再逐站测算。",
     overview: ["对照圆领套头衫、高领毛衣和长开衫，整理不同穿搭场景需要的领型、针法与尺码。", "记录候选款的纱线成分、洗护说明和样衣来源，供后续比款与核价使用。"],
-    products: ["sweaterBlue", "sweaterCream", "sweaterBow", "sweaterIvory", "sweaterCardigan", "sweaterPattern", "sweaterCocoa", "sweaterKnot"],
+    products: ["sweaterRelaxed", "sweaterCream", "sweaterBow", "sweaterIvory", "sweaterCardigan", "sweaterPattern", "sweaterCocoa", "sweaterKnot"],
     cover: [
-      { label: "市场与商品", photos: ["sweaterBlue", "sweaterBow", "sweaterIvory"] },
+      { label: "市场与商品", photos: ["sweaterRelaxed", "sweaterBow", "sweaterIvory"] },
       { label: "逐站复核", notes: [{ icon: "globe", text: "TikTok" }, { icon: "store", text: "Amazon" }] },
     ],
     notes: { definition: "若发现值得开发的缺口，在这里整理概念、规格和验收标准。现成商品可沿既有规格继续核对。" },

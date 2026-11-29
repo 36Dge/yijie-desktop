@@ -946,6 +946,11 @@ impl SidecarSupervisor {
         } else {
             command.stdout(Stdio::null()).stderr(Stdio::null());
         }
+        if self.demo_fast && !self.market_management_only() {
+            if let Some(dsn_file) = std::env::var_os("YIJIE_CREDIT_DSN_FILE") {
+                command.env("YIJIE_CREDIT_DSN_FILE", dsn_file);
+            }
+        }
         if read_exact_boolean_environment("YIJIE_FEAT169_NATIVE_TOOLS")? {
             if !self.demo_fast || self.market_management_only() {
                 return Err(ChatError::InvalidConfiguration);

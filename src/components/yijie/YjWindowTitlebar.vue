@@ -26,10 +26,13 @@ const toggleLabel = computed(() => props.collapsed ? "展开侧栏" : "收起侧
 
 <style scoped>
 .yj-window-titlebar {
+  z-index: var(--yj-z-window-controls);
   display: flex;
   height: var(--yj-layout-titlebar-height);
   flex: none;
-  align-items: center;
+  align-items: flex-start;
+  /* Align the toggle with the native traffic lights at y = 19pt. */
+  padding-top: 3px;
   padding-left: var(--yj-layout-titlebar-controls-inset);
   color: var(--yj-color-icon-default);
   background: transparent;

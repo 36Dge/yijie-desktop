@@ -113,6 +113,44 @@ impl AuthorizedConversationApplication {
             profile_id,
         })
     }
+    pub async fn read_credits(
+        &self,
+        context: Uuid,
+        turn: Option<(Uuid, Uuid)>,
+    ) -> Result<super::credits_generated::CreditView, ChatError> {
+        self.authorize(context, ChatAction::ReadSessions)?;
+        let host = self
+            .application
+            .host
+            .as_deref()
+            .ok_or(ChatError::SidecarUnavailable)?;
+        let binding = if let Some((session, id)) = turn {
+            self.application
+                .database
+                .call(move |r| r.credit_target(session, id))
+                .await?
+        } else {
+            None
+        };
+        let value = host
+            .read_credits(binding)
+            .await
+            .map_err(|_| ChatError::SidecarUnavailable)?;
+        if let Some((session, id)) = turn {
+            if self
+                .application
+                .database
+                .call(move |r| r.credit_target(session, id))
+                .await?
+                != binding
+            {
+                return Err(ChatError::ConversationConflict);
+            }
+        }
+        self.authorize(context, ChatAction::ReadSessions)?;
+        Ok(value)
+    }
+
     pub async fn turn_timing(
         &self,
         context_id: Uuid,

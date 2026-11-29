@@ -2069,6 +2069,8 @@ mod native_conversation_storage;
 pub(crate) mod turn_model_generated;
 mod turn_timing;
 pub(crate) mod turn_timing_generated;
+mod credits;
+pub(crate) mod credits_generated;
 
 pub(crate) mod delivery;
 #[cfg(test)]

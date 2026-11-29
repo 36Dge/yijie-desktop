@@ -4,7 +4,7 @@ import { NCard, NDropdown, NInput, NModal, type DropdownOption } from "naive-ui"
 import { isNavigationFailure, NavigationFailureType, useRouter } from "vue-router";
 import type { ChatSession } from "../../domain/chat-ipc";
 import { buildChatSidebarHistory, type ChatHistoryProjectGroup } from "../../domain/chat-sidebar-history";
-import { isTaskSection, type MovePlacement } from "../../domain/sidebar-session-order";
+import { isTaskSection, sessionsInOrderGroup, type MovePlacement } from "../../domain/sidebar-session-order";
 import { useChatStore } from "../../stores/chat.store";
 import { useSidebarStore } from "../../stores/sidebar.store";
 import { useChatReadingStore } from "../../stores/chat-reading.store";
@@ -85,35 +85,19 @@ const historySections = computed(() => {
     { key: "other", label: "其他任务", sessions: otherSessions },
   ].filter(section => section.groups?.length || section.sessions?.length);
 });
-interface SessionPosition {
-  group: string;
-  sessions: readonly ChatSession[];
-  index: number;
-}
-const positions = computed(() => {
-  const entries = new Map<string, SessionPosition>();
-  function indexList(group: string, sessions: readonly ChatSession[]) {
-    sessions.forEach((row, index) => entries.set(row.sessionId, { group, sessions, index }));
-  }
-  for (const section of historySections.value) {
-    if (section.sessions) indexList(section.key, section.sessions);
-    for (const group of section.groups ?? []) indexList(group.projectId, group.sessions);
-  }
-  return entries;
-});
 const canReorder = computed(() => props.visible && chatStore.hasAction("pin_session")
   && !actionPending.value && !chatStore.taskListLoading && !moveBlocked.value);
 const drag = useSidebarSessionDrag(tree, canReorder, (from, to) => {
-  const position = positions.value.get(from.sessionId);
-  if (!position || position.group !== from.group) return;
-  if (to.sessionId && positions.value.get(to.sessionId)?.group !== to.group) return;
+  const sourceRows = sessionsInOrderGroup(history.value, from.group);
+  if (!sourceRows?.some(row => row.sessionId === from.sessionId)) return;
+  if (to.sessionId && !sessionsInOrderGroup(history.value, to.group)?.some(row => row.sessionId === to.sessionId)) return;
   if (from.group !== to.group) {
     moveWarning.value = blockedMoveWarning(from.group, to.group);
     moveBlocked.value = true;
     return;
   }
-  const anchor = to.sessionId ?? position.sessions[0]?.sessionId;
-  if (anchor) moveSession(position.group, from.sessionId, anchor, to.placement);
+  const anchor = to.sessionId ?? sourceRows[0]?.sessionId;
+  if (anchor) moveSession(from.group, from.sessionId, anchor, to.placement);
 });
 function blockedMoveWarning(from: string, to: string) {
   if (!isTaskSection(from) && !isTaskSection(to)) {
@@ -280,13 +264,6 @@ function sessionMenuOptions(session: ChatSession): DropdownOption[] {
   if (chatStore.hasAction("rename_session")) options.push({ label: "重命名", key: "rename" });
   if (chatStore.hasAction("pin_session")) {
     options.push({ label: session.pinnedAt === null ? "置顶" : "取消置顶", key: "pin" });
-    const position = positions.value.get(session.sessionId);
-    if (position && position.sessions.length > 1) {
-      options.push(
-        { label: "上移", key: "move-up", disabled: position.index === 0 },
-        { label: "下移", key: "move-down", disabled: position.index === position.sessions.length - 1 },
-      );
-    }
   }
   if (chatStore.hasAction("delete_session")) {
     if (options.length > 0) options.push({ type: "divider", key: "divider" });
@@ -362,16 +339,8 @@ async function handleProjectAction(target: ChatHistoryProjectGroup, key: string)
 
 async function handleSessionAction(session: ChatSession, key: string): Promise<void> {
   if (actionPending.value || !chatStore.sessions.some(entry => entry.sessionId === session.sessionId)
-    || !sessionMenuOptions(session).some(option => option.key === key && !option.disabled)) return;
+    || !sessionMenuOptions(session).some(option => option.key === key)) return;
   actionError.value = null;
-  if (key === "move-up" || key === "move-down") {
-    const position = positions.value.get(session.sessionId);
-    if (!position) return;
-    const up = key === "move-up";
-    const adjacent = position.sessions[position.index + (up ? -1 : 1)];
-    if (adjacent) moveSession(position.group, session.sessionId, adjacent.sessionId, up ? "before" : "after");
-    return;
-  }
   if (key === "rename") {
     renameSession.value = session;
     renameValue.value = session.title;

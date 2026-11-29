@@ -1,12 +1,12 @@
 # 选品示例商品配图
 
-图片来自 Amazon 美国站对应商品的图片库，采集于 2026-11-27。页面使用本地 WebP。示例中的采购预算与供货报价由本地演示数据提供。
+图片来自 2026-11-27 采集的 Amazon 美国站商品图库及用户补充的原图。页面使用本地 WebP。示例中的采购预算与供货报价由本地演示数据提供。
 
 ## 全量 · 女式毛衣
 
 | 本地图片 | 展示内容 | Amazon 商品 | 原图 |
 | --- | --- | --- | --- |
-| `sweater-blue-cable.webp` | 雾蓝绞花圆领毛衣 | [B07QMJGL62](https://www.amazon.com/dp/B07QMJGL62) | [商品图](https://m.media-amazon.com/images/I/912iaIGAlzL.jpg) |
+| `sweater-cream-relaxed-portrait.webp` | SUUKSESS 浅米色宽松圆领毛衣 | [B0FKMGLQPD](https://www.amazon.com/dp/B0FKMGLQPD) | 用户于 2026-11-28 提供的正面半身照 |
 | `sweater-cream-cable.webp` | 米白菱纹绞花毛衣 | [B0D9RMJ5PL](https://www.amazon.com/dp/B0D9RMJ5PL) | [商品图](https://m.media-amazon.com/images/I/71l9N09tGUL._AC_SL1500_.jpg) |
 | `sweater-red-bow.webp` | 红色系带 V 领毛衣 | [B0F9NZKZYJ](https://www.amazon.com/dp/B0F9NZKZYJ) | [商品图](https://m.media-amazon.com/images/I/41ZWrysKOLL.jpg) |
 | `sweater-ivory-turtleneck.webp` | 象牙白高领毛衣 | [B077YDJHNC](https://www.amazon.com/dp/B077YDJHNC) | [商品图](https://m.media-amazon.com/images/I/61Zy+SH+K-L.jpg) |

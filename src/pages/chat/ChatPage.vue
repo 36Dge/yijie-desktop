@@ -8,6 +8,8 @@ import { useChatTurnModels } from "../../composables/useChatTurnModels";
 import { nativeCompletedAt } from "../../domain/chat-answer-actions";
 import { completedTurnAnswer } from "../../domain/conversation-process";
 import { traceIsLive } from "../../domain/conversation-activity-presentation";
+import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
+import ChatTurnCredits from "../../components/chat/ChatTurnCredits.vue";
 import ChatAnswerActions from "../../components/chat/ChatAnswerActions.vue";
 import { liveAnswerArrivalKey } from "../../composables/useChatTextReveal";
 import { computed, inject, provide, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
@@ -465,6 +467,7 @@ const rawConversationTimeline = computed(() => {
 });
 const mediaPresentation = computed(() => presentMediaTimeline(rawConversationTimeline.value, artifactsForTimelineReference));
 const conversationTimeline = computed(() => mediaPresentation.value.timeline);
+const creditAnswerIds = computed(() => new Set(conversationTimeline.value?.turns.map(turn => completedTurnAnswer(turn)?.identity)));
 const liveNativeTurnId = computed(() => conversationTimeline.value?.turns.find(traceIsLive)?.nativeTurnId);
 const turnTiming = useChatTurnTimingDetails({
   scope: () => chatStore.context && chatStore.selectedSessionId && chatStore.hasAction("read_sessions")
@@ -1658,7 +1661,11 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
               >{{ userMessageTimes[item.turnId]!.label }}</time>
               <ChatAnswerActions v-if="item.kind === 'assistant_message'"
                 :identity="`${chatStore.context?.contextId}:${item.identity}`" :adapter="browserChatClipboardAdapter" :text="itemCopyText(item)"
-                :model-profile-id="turnModels[item.turnId]" :completed-at="nativeCompletedAt(turnTimingFacts[item.turnId])" />
+                :model-profile-id="turnModels[item.turnId]" :completed-at="nativeCompletedAt(turnTimingFacts[item.turnId])">
+                <template v-if="demoFastLocalProfileEnabled && creditAnswerIds.has(item.identity)" #credits>
+                  <ChatTurnCredits :turn-id="item.turnId" />
+                </template>
+              </ChatAnswerActions>
               <ChatCopyAction
                 v-else-if="itemCopyText(item)"
                 :adapter="browserChatClipboardAdapter"

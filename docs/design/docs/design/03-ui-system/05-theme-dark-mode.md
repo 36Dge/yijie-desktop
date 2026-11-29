@@ -31,7 +31,9 @@
 
 ## 主题状态来源
 
-主题状态由 `theme.store.ts` 或等价 store 管理，并持久化到本地安全或普通偏好设置中。
+Desktop 的 `theme.store.ts` 统一管理亮色、暗色与自动模式。`src/api/desktop-theme.ts` 订阅系统外观，使用普通本机偏好键 `yijie.desktop.ui.theme.v1` 保存 `light`、`dark` 或 `auto`。首次使用、记录缺失或值无法识别时跟随系统。切换立即作用于窗口，其他窗口通过存储事件同步。
+
+`contract-impact = additive`。该版本化键由 Desktop 独立读写，旧版忽略它。升级沿用原有的跟随系统默认值，回滚后旧版仍按系统外观显示。公共 API、Agent Host 与账本协议引用为 N/A。
 
 ## 亮色主题要求
 

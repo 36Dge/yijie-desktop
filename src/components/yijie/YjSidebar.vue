@@ -3,6 +3,8 @@ import { computed } from "vue";
 import type { AppNavEntry } from "../../navigation/app-nav";
 import ChatSidebarTree from "../chat/ChatSidebarTree.vue";
 import YjLogo from "./YjLogo.vue";
+import YjCreditPopover from "./YjCreditPopover.vue";
+import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
 import YjNavItem from "./YjNavItem.vue";
 
 const props = withDefaults(defineProps<{
@@ -83,8 +85,9 @@ function handleEntryClick(entry: AppNavEntry): void {
 
       <ul class="yj-sidebar__list yj-sidebar__list--bottom">
         <li v-for="entry in bottomEntries" :key="entry.key">
+          <YjCreditPopover v-if="entry.key === 'settings' && demoFastLocalProfileEnabled" :collapsed="collapsed" />
           <YjNavItem
-            v-if="entry.kind === 'item'"
+            v-else-if="entry.kind === 'item'"
             :item="entry"
             :collapsed="collapsed"
             :selected="isSelected(entry)"
@@ -120,9 +123,8 @@ function handleEntryClick(entry: AppNavEntry): void {
 .yj-sidebar__brand {
   position: relative;
   display: flex;
-  min-height: var(--yj-space-16);
   align-items: center;
-  padding-inline: var(--yj-space-4);
+  padding: var(--yj-space-4) var(--yj-space-4) 0;
 }
 
 .yj-sidebar--collapsed .yj-sidebar__brand {
@@ -135,7 +137,7 @@ function handleEntryClick(entry: AppNavEntry): void {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  padding: var(--yj-space-3) var(--yj-space-3) var(--yj-space-4);
+  padding: var(--yj-space-4) var(--yj-space-3);
 }
 
 .yj-sidebar__list {
@@ -166,7 +168,7 @@ function handleEntryClick(entry: AppNavEntry): void {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  margin-top: var(--yj-space-2);
+  margin-top: var(--yj-space-1);
 }
 
 .yj-sidebar__chat-tree-container {

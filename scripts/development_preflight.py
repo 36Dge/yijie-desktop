@@ -304,6 +304,7 @@ def artifact_inventory(root):
         "desktop": root / ".local/development/target/debug/yijie-desktop",
         "helper": root / ".local/development/target/debug/yijie-document-render",
         "host": root / ".local/development/bin/yijie-agent-host",
+        "credits": root / ".local/development/bin/yijie-turn-credits",
         "media": root / ".local/development/bin/yijie-artifact-mcp",
     }
     manifest = root.parent / "yijie-connectors/bin/market-worker/current.json"
@@ -365,6 +366,7 @@ def verify_build(root, environment, run_id):
     require(sha(runtime_dir / "codex") == runtime["runtime_artifact"]["sha256"] and sha(runtime_dir / "runtime-manifest.json") == runtime["runtime_manifest_sha256"], "Runtime 构建摘要不一致。")
     artifacts = {"desktop": build["binary_sha256"], "helper": sha(root / ".local/development/target/debug/yijie-document-render"), "bundle": build["bundle_sha256"], "worker": worker["sha256"],
                  "host": sha(root / ".local/development/bin/yijie-agent-host"),
+                 "credits": sha(root / ".local/development/bin/yijie-turn-credits"),
                  "media": sha(root / ".local/development/bin/yijie-artifact-mcp"), "runtime": runtime["runtime_artifact"]["sha256"]}
     require(record.get("plan_version") == build_plan.VERSION, "构建计划版本不一致。")
     for component, artifact in {"native": "desktop", "helper": "helper", "host": "host", "worker": "worker", "media": "media"}.items():

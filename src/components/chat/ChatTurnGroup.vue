@@ -5,6 +5,8 @@ import type { SelectedChatSkill } from "../../domain/chat-skills";
 import type { YjIconName } from "../../icons/registry";
 import { conversationActivityPresentation, traceCurrentStatus, traceIsLive } from "../../domain/conversation-activity-presentation";
 import { groupConversationTurnOutput, type ConversationTurnReadingNode } from "../../domain/conversation-turn-output";
+import ChatTurnCredits from "./ChatTurnCredits.vue";
+import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
 import { completedTurnAnswer } from "../../domain/conversation-process";
 import { conversationDiagnosticMessage } from "../../domain/conversation-diagnostics";
 import { chatTracePresentationKey, createChatTracePresentationStore } from "../../stores/chat-trace-presentation.store";
@@ -307,6 +309,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
     <p v-if="turnStateMessage(turn)" class="chat-turn-group__turn-state" role="note">
       {{ turnStateMessage(turn) }}
     </p>
+    <ChatTurnCredits v-if="demoFastLocalProfileEnabled && !completedAnswerId && ['failed','interrupted','completed'].includes(turn.domainStatus ?? '')" :turn-id="turn.turnId" />
     <ChatTraceNotices v-if="!stopped && turn.traceNotices" :notices="turn.traceNotices" />
     <ul v-if="!stopped && turn.notices.length" class="chat-turn-group__notices" aria-label="本轮通知">
       <li v-for="notice in turn.notices" :key="notice.identity" class="chat-turn-group__notice"><div role="note">{{ noticeMessage(notice) }}</div></li>

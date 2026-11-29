@@ -46,13 +46,18 @@ export function applySessionOrder(rows: ChatSession[], saved?: readonly string[]
   return rows.map(row => known.has(row.sessionId) ? ordered[index++]! : row);
 }
 
+export function sessionsInOrderGroup(history: ChatSidebarHistory, group: string): readonly ChatSession[] | undefined {
+  if (group === "pinned") return history.pinnedSessions;
+  if (group === "other") return history.otherSessions;
+  return history.groups.find(project => project.projectId === group)?.sessions;
+}
+
 export function saveSessionMove(
   storage: SidebarPreferenceStorage, group: string, history: ChatSidebarHistory,
   sourceId: string, targetId: string, placement: MovePlacement,
 ): SessionOrders {
   const section = isTaskSection(group);
-  const rows = group === "pinned" ? history.pinnedSessions : group === "other" ? history.otherSessions
-    : history.groups.find(project => project.projectId === group)?.sessions;
+  const rows = sessionsInOrderGroup(history, group);
   if (!rows || (!section && !uuid.test(group)) || !rows.every(row => uuid.test(row.sessionId))
     || !rows.some(row => row.sessionId === sourceId) || !rows.some(row => row.sessionId === targetId)) {
     throw new Error("invalid-sidebar-session-move");

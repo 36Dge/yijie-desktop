@@ -15,6 +15,7 @@
         "title": "易界 AI",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 21 },
         "width": 1339,
         "height": 843,
         "minWidth": 1180,

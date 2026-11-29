@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, onBeforeMount, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   canRenderProtectedPath,
@@ -31,6 +31,7 @@ import YjAppShell from "./components/yijie/YjAppShell.vue";
 import { createNaiveThemeOverrides } from "./design/theme/naive-theme";
 import { usePermissionStore } from "./stores/permission.store";
 import { useChatStore } from "./stores/chat.store";
+import { useThemeStore } from "./stores/theme.store";
 import {
   nextUiZoomPercent,
   UI_ZOOM_DEFAULT_PERCENT,
@@ -47,10 +48,10 @@ const permissionStore = usePermissionStore();
 const chatStore = useChatStore();
 const connectors = useMarketConnectorStore();
 if (marketConnectorsEnabled) useMarketConnectorBinding(computed(() => chatStore.context?.contextId ?? null));
-const isDark = ref(false);
+const theme = useThemeStore();
 const uiZoomPercent = ref(UI_ZOOM_DEFAULT_PERCENT);
 const themeOverrides = ref<GlobalThemeOverrides>();
-let colorSchemeQuery: MediaQueryList | undefined;
+let disconnectTheme: (() => void) | undefined;
 let permissionLifecycle: PermissionLifecycle | undefined;
 let routeSelectionEpoch = 0;
 const opaqueSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -124,15 +125,10 @@ const canRenderCurrentRoute = computed(() =>
   canRenderProtectedPath(route.path, permissionSnapshot.value),
 );
 
-function applyColorScheme(matches: boolean): void {
-  isDark.value = matches;
-  document.documentElement.dataset.theme = matches ? "dark" : "light";
+function applyColorScheme(appearance: "dark" | "light"): void {
+  document.documentElement.dataset.theme = appearance;
   const rootStyles = getComputedStyle(document.documentElement);
   themeOverrides.value = createNaiveThemeOverrides((name) => rootStyles.getPropertyValue(name));
-}
-
-function handleColorSchemeChange(event: MediaQueryListEvent): void {
-  applyColorScheme(event.matches);
 }
 
 function applyUiZoom(percent: number): void {
@@ -231,13 +227,15 @@ watch(
   { flush: "sync", immediate: true },
 );
 
+onBeforeMount(() => {
+  disconnectTheme = theme.connect();
+  watch(() => theme.appearance, applyColorScheme, { immediate: true, flush: "sync" });
+});
+
 onMounted(() => {
   // Startup recovery must finish even when the app initially opens behind
   // another window. The store only polls existing operations with a bounded budget.
   if (marketConnectorsEnabled) connectors.setOperationObservation(true, "app");
-  colorSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
-  applyColorScheme(colorSchemeQuery.matches);
-  colorSchemeQuery.addEventListener("change", handleColorSchemeChange);
   applyUiZoom(uiZoomPercent.value);
   window.addEventListener("keydown", handleUiZoomShortcut);
 
@@ -253,7 +251,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (marketConnectorsEnabled) connectors.setOperationObservation(false, "app");
-  colorSchemeQuery?.removeEventListener("change", handleColorSchemeChange);
+  disconnectTheme?.();
   window.removeEventListener("keydown", handleUiZoomShortcut);
   document.documentElement.style.removeProperty("zoom");
   document.documentElement.style.removeProperty("--yj-ui-scale");
@@ -268,7 +266,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-config-provider :theme="isDark ? darkTheme : null" :theme-overrides="themeOverrides">
+  <n-config-provider :theme="theme.appearance === 'dark' ? darkTheme : null" :theme-overrides="themeOverrides">
     <p
       class="app-zoom-announcement"
       role="status"

@@ -461,28 +461,18 @@ describe("ChatSidebarTree", () => {
     expect(sessionOptions.filter((option) => option.type !== "divider").map((option) => option.label)).toEqual(["重命名", "置顶", "永久删除"]);
   });
 
-  it.each(["project", "pinned", "other"] as const)("moves conversations up and down from the keyboard menu within %s", async group => {
-    const { wrapper, router, store } = await mountTree(state => {
+  it.each(["project", "pinned", "other"] as const)("offers rename, pin and delete in the context menu for each row in %s", async group => {
+    const { wrapper } = await mountTree(state => {
       state.sessions = sessionsForOrdering(group, state.sessions[0]!);
     });
-    const link = wrapper.get(`[data-session-id="${SESSION_ID}"]`);
-    const row = wrapper.findAllComponents(ChatSidebarSessionRow).find(entry => entry.props("session").sessionId === SESSION_ID)!;
-    const menu = row.getComponent(NDropdown);
-    const list = wrapper.get(group === "project" ? ".chat-tree__project .chat-tree__sessions" : `ul[data-task-section="${group}"]`);
-    const titles = () => list.findAll(".chat-tree__session-title").map(entry => entry.text());
-    const nativeOrder = store.sessions.map(session => session.sessionId);
-    for (const [action, disabled, expected] of [
-      ["move-up", "move-down", ["Synthetic Session", "第二条对话"]],
-      ["move-down", "move-up", ["第二条对话", "Synthetic Session"]],
-    ] as const) {
-      await link.trigger("keydown", { key: "F10", shiftKey: true });
-      expect(menu.props("options")?.find(option => option.key === disabled)?.disabled).toBe(true);
-      menu.vm.$emit("select", action);
-      await flushPromises();
-      expect(titles()).toEqual(expected);
-      expect(document.activeElement).toBe(link.element);
-      expect(store.sessions.map(session => session.sessionId)).toEqual(nativeOrder);
-      expect(router.currentRoute.value.path).toBe(`/chat/${SESSION_ID}`);
+    const rows = wrapper.findAllComponents(ChatSidebarSessionRow);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      await row.get(".chat-tree__session-link").trigger("contextmenu");
+      const menu = row.getComponent(NDropdown);
+      expect(menu.props("show")).toBe(true);
+      const actions = menu.props("options")?.filter(option => option.type !== "divider");
+      expect(actions?.map(option => option.label)).toEqual(["重命名", group === "pinned" ? "取消置顶" : "置顶", "永久删除"]);
     }
     wrapper.unmount();
   });

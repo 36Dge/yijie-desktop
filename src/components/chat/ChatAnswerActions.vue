@@ -72,6 +72,7 @@ watch(() => [props.identity, props.text], () => { close(); vote.value = null; re
       </section>
     </NPopover>
     <span class="chat-answer-actions__metadata">
+      <slot name="credits" />
       <span class="chat-answer-actions__model" aria-label="本轮使用的模型"><span class="chat-answer-actions__brand" :class="{'is-kimi': model.icon === 'modelKimi'}"><YjIcon :name="model.icon" size="sm" :stroke-width="1.5" /></span><span>{{ model.label }}</span></span>
       <time v-if="completed"  class="chat-answer-actions__time" :datetime="completed.datetime" >{{ completed.label }}</time>
       <span v-else  class="chat-answer-actions__time" >时间未知</span>
