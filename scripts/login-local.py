@@ -111,9 +111,12 @@ def browser_trust():
     test=subprocess.run(["security","verify-cert","-q","-p","ssl","-s","localhost","-c",str(infra.STATE/"edge/server.pem")],capture_output=True)
     if test.returncode:raise infra.LocalError("浏览器尚未信任专属本地 CA。请使用 pnpm tauri:login-local --trust 确认，仅信任 localhost。")
 
+class SmsConfigurationCancelled(Exception):
+    pass
+
 def configure(binary, *, rotate=False):
     result=subprocess.run([binary,"configure" if rotate else "setup"],env=infra.env())
-    if result.returncode==2:raise infra.LocalError("已取消短信配置，未发送短信。")
+    if result.returncode==2:raise SmsConfigurationCancelled("已取消短信配置，未发送短信。")
     result.check_returncode()
     # Use a fresh, noninteractive process, just as the next start would.
     sms_status(binary).check_returncode()
@@ -147,7 +150,8 @@ def main():
     if opts.sms_status or opts.authorize_sms:
         infra.build()
         if opts.authorize_sms:
-            subprocess.run([adapter,"authorize"],env=infra.env(),check=True)
+            result=subprocess.run([adapter,"authorize"],env=infra.env())
+            if result.returncode:sys.exit(result.returncode)
         sys.exit(sms_status(adapter).returncode)
     if not (opts.prepare or opts.build_only or opts.configure):
         desktop_identity()
@@ -200,6 +204,8 @@ def main():
 
 if __name__=="__main__":
     try:main()
+    except SmsConfigurationCancelled as e:
+        print(e,file=sys.stderr);sys.exit(2)
     except (SigningRequired,infra.LocalError) as e:
         print(e,file=sys.stderr);sys.exit(3)
     except (subprocess.CalledProcessError,OSError) as e:
