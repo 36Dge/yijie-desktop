@@ -70,7 +70,8 @@ def sign_desktop(source,outbase):
             subprocess.run(["codesign","--verify","--strict",str(candidate)],check=True)
             candidate.rename(dest)
     requirement='identifier "'+DESKTOP+'" and anchor apple generic and certificate leaf[subject.OU] = "'+rights["com.apple.developer.team-identifier"]+'"'
-    subprocess.run(["codesign","--verify","--strict","-R",requirement,str(dest)],check=True)
+    # codesign treats -R as a file path unless its value begins with "=".
+    subprocess.run(["codesign","--verify","--strict","-R","="+requirement,str(dest)],check=True)
     if (dest/"Contents/embedded.provisionprofile").read_bytes()!=profile.read_bytes():
         raise SigningRequired("此候选应用的开发描述文件与已选择的签名配置不匹配。")
     return dest/"Contents/MacOS"/executable

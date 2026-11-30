@@ -6,7 +6,7 @@ FEAT-178 使用独立客户端标识 `ai.yijie.feat178.desktop` 和专属数据�
 | --- | --- |
 | `pnpm tauri:login-local --prepare` | 准备专属数据卷和本地 TLS，构建 API、短信适配器，启动专属 PostgreSQL 和 Keycloak。 |
 | `pnpm tauri:login-local --build-only` | 构建独立的未签名候选 App 和 Host，供编译及制品核对。 |
-| `pnpm tauri:login-local --trust` | 操作者显式将本项目的本机 TLS 根加入登录钥匙串，限定 localhost 的 SSL 信任。 |
+| `pnpm tauri:login-local --trust` | 在当前用户的登录钥匙串中为本项目配置 localhost 的 HTTPS 信任。Chrome 使用同一安装签发、仅含 `DNS:localhost` 的服务器证书。 |
 | `pnpm tauri:login-local --configure` | 在本机弹窗录入或轮换阿里云 AccessKey、阿里云短信签名及匹配模板、A/B 两个授权号码和短信条数上限。方案名称可留空。 |
 | `pnpm tauri:login-local --sms-status` | 以新进程静默读取短信专属条目，只报告就绪状态。退出码 0 表示已配置，4 表示首次待配置。 |
 | `pnpm tauri:login-local --authorize-sms` | 当钥匙串已解锁但系统要求为当前构建授权时，打开系统授权流程，再以新进程验证静默读取。 |
