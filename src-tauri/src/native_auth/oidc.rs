@@ -36,6 +36,7 @@ pub struct OidcClient {
 }
 
 pub struct LoginAttempt {
+    started_at: i64,
     pub authorization_url: Url,
     pub expected_state: SecretValue,
     pub expected_issuer: String,
@@ -86,16 +87,22 @@ impl OidcClient {
         let jwks = self.fetch_jwks().await?;
         let client = self.build_client(jwks.clone(), Some(redirect_uri))?;
         let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
-        let (authorization_url, state, nonce) = client
+        let authorization = client
             .authorize_url(
                 AuthenticationFlow::<CoreResponseType>::AuthorizationCode,
                 CsrfToken::new_random,
                 Nonce::new_random,
             )
-            .set_pkce_challenge(pkce_challenge)
-            .url();
+            .set_pkce_challenge(pkce_challenge);
+        let authorization = if super::personal::requested() {
+            authorization.set_max_age(Duration::ZERO)
+        } else {
+            authorization
+        };
+        let (authorization_url, state, nonce) = authorization.url();
 
         Ok(LoginAttempt {
+            started_at: chrono::Utc::now().timestamp(),
             authorization_url,
             expected_state: SecretValue::new(state.secret().to_owned()),
             expected_issuer: self.config.issuer.to_string(),
@@ -136,6 +143,20 @@ impl OidcClient {
         let claims = id_token
             .claims(&verifier, &attempt.nonce)
             .map_err(|_| NativeAuthError::AuthenticationFailed)?;
+        if super::personal::requested() {
+            let now = chrono::Utc::now().timestamp();
+            let authenticated = claims
+                .auth_time()
+                .map(|value| value.timestamp())
+                .ok_or(NativeAuthError::AuthenticationFailed)?;
+            if authenticated < attempt.started_at - 60
+                || authenticated > now + 60
+                || claims.auth_context_ref().map(|value| value.as_str())
+                    != Some("urn:yijie:assurance:sms")
+            {
+                return Err(NativeAuthError::AuthenticationFailed);
+            }
+        }
         if let Some(expected_hash) = claims.access_token_hash() {
             let actual_hash = AccessTokenHash::from_token(
                 response.access_token(),
@@ -208,16 +229,23 @@ impl OidcClient {
     }
 
     pub async fn revoke(&self, refresh_token: &SecretValue) {
+        let _ = self.revoke_checked(refresh_token).await;
+    }
+    pub(crate) async fn revoke_checked(
+        &self,
+        refresh_token: &SecretValue,
+    ) -> Result<(), NativeAuthError> {
         let jwks = self.jwks.read().await.clone().unwrap_or_default();
-        let Ok(client) = self.build_client(jwks, None) else {
-            return;
-        };
+        let client = self.build_client(jwks, None)?;
         let token = RefreshToken::new(refresh_token.expose().to_owned());
         let revocable: CoreRevocableToken = (&token).into();
-        let Ok(request) = client.revoke_token(revocable) else {
-            return;
-        };
-        let _ = request.request_async(&self.http).await;
+        let request = client
+            .revoke_token(revocable)
+            .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+        request
+            .request_async(&self.http)
+            .await
+            .map_err(|_| NativeAuthError::TransportFailed)
     }
 
     fn build_client(

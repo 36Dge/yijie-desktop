@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workspaceStorage } from "../../authorization/personal-workspace";
 import { computed, useTemplateRef } from "vue";
 import { useRoute } from "vue-router";
 import { resolveNavigationVisibility } from "../../authorization/app-permission-policy";
@@ -51,7 +52,7 @@ let storage: Storage | undefined;
 
 if (typeof window !== "undefined") {
   try {
-    storage = window.localStorage;
+    storage = workspaceStorage(window.localStorage);
   } catch {
     storage = undefined;
   }

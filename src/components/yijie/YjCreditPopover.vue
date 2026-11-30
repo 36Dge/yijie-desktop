@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { personalLoginEnabled } from "../../authorization/personal-profile";
+import { personalAccountLabel, workspaceMemoryScope } from "../../authorization/personal-workspace";
+import { requestPersonalLogout } from "../../authorization/personal-logout";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import { NPopover, type PopoverInst } from "naive-ui";
 import { checkDesktopUpdate } from "../../api/desktop-updates";
@@ -24,8 +27,14 @@ const highlightStyle = ref<{ height: string; transform: string }>();
 const overlay = ref<HTMLElement | null>(null);
 const popover = ref<PopoverInst | null>(null);
 const panelId = useId();
-const target = computed(() => opened.value && chat.context && chat.hasAction("read_sessions")
-  ? [chat.context.contextId, null, null] as const : null);
+const target = computed(() => {
+  if (!opened.value) return null;
+  if (personalLoginEnabled) {
+    const binding = workspaceMemoryScope();
+    return binding ? [binding.prefix, null, null] as const : null;
+  }
+  return chat.context && chat.hasAction("read_sessions") ? [chat.context.contextId, null, null] as const : null;
+});
 const { view, failed } = useTurnCredits(() => target.value);
 const balance = computed(() => {
   if (failed.value || !target.value) return "暂不可用";
@@ -170,17 +179,18 @@ watch(panel, (element, _, onCleanup) => {
       </button>
     </template>
     <section
-      :id="panelId" ref="panel" class="credit-popover chat-control-menu" role="dialog" aria-label="本地 Demo 账户"
+      :id="panelId" ref="panel" class="credit-popover chat-control-menu" role="dialog" :aria-label="personalLoginEnabled ? '个人账户' : '本地 Demo 账户'"
       @pointerover="followRow" @pointerleave="highlightedRow = null"
       @focusin="followRow" @focusout="leaveFocus"
     >
       <header class="credit-profile" data-settings-row>
         <span class="credit-avatar" aria-hidden="true"><YjIcon name="user" /></span>
         <div class="credit-profile-text">
-          <strong>本地 Demo 用户</strong>
-          <span>本地工作空间</span>
+          <strong>{{ personalLoginEnabled ? personalAccountLabel() : "本地 Demo 用户" }}</strong>
+          <span>{{ personalLoginEnabled ? "个人工作空间" : "本地工作空间" }}</span>
         </div>
       </header>
+      <button v-if="personalLoginEnabled" type="button" class="credit-row" @click="requestPersonalLogout">退出账号</button>
       <hr class="credit-divider" />
       <div class="credit-row" data-settings-row>
         <YjIcon name="creditBalance" size="sm" tone="primary" :stroke-width="compactNavigationStrokeWidth" />

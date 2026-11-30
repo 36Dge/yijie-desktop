@@ -18,6 +18,8 @@ pub use keychain::{
 };
 pub(crate) use local_whitelist::LocalWhitelistConfig;
 pub use oidc::{OidcClient, RefreshFailure};
+pub(crate) use runtime::personal;
+pub(crate) use runtime::NativeChatProjection;
 pub use runtime::{AuthStatus, NativeAuthRuntime};
 pub(crate) use runtime::{NativeProjectionError, NativePublicTaskOutcome};
 pub use secret::SecretValue;

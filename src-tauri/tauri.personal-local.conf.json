@@ -1,0 +1,18 @@
+{
+  "identifier": "ai.yijie.feat178.desktop",
+  "productName": "易界账号验证",
+  "build": {
+    "beforeBuildCommand": "pnpm exec vite build --outDir .local/feat178/frontend",
+    "frontendDist": "../.local/feat178/frontend"
+  },
+  "app": {
+    "security": {
+      "csp": {
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "default-src": "'self' customprotocol: asset:",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'"
+      }
+    }
+  }
+}

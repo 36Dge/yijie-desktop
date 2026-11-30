@@ -145,11 +145,17 @@ impl ProtectedKeychainStore {
                     let namespace = profile.native_auth_namespace();
                     (namespace.service(), namespace.account())
                 })
-                .unwrap_or((KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT));
+                .unwrap_or_else(|| {
+                    if super::personal::requested() {
+                        ("ai.yijie.feat178.native-auth", KEYCHAIN_ACCOUNT)
+                    } else {
+                        (KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+                    }
+                });
             let entry = store
                 .build(service, account, Some(&modifiers))
                 .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
-            let legacy_entry = if profile.is_some() {
+            let legacy_entry = if profile.is_some() || super::personal::requested() {
                 None
             } else {
                 Some(std::sync::Arc::new(

@@ -74,6 +74,34 @@ pub enum ProtectedReceiptKeyStore {
     Protected(std::sync::Arc<keyring_core::Entry>),
 }
 
+pub(super) fn personal_stores(
+    scope: &super::database::ChatScope,
+) -> Result<(ProtectedDatabaseKeyStore, ProtectedReceiptKeyStore), ChatError> {
+    #[cfg(target_os = "macos")]
+    {
+        use keyring_core::api::CredentialStoreApi;
+        let store = apple_native_keyring_store::protected::Store::new()
+            .map_err(|_| ChatError::SecureStorageUnavailable)?;
+        let account = format!("{}/{}", scope.owner_user_id, scope.tenant_id);
+        let policy =
+            std::collections::HashMap::from([("access-policy", "when-unlocked-this-device-only")]);
+        let entry = |service| {
+            store
+                .build(service, &account, Some(&policy))
+                .map(std::sync::Arc::new)
+                .map_err(|_| ChatError::SecureStorageUnavailable)
+        };
+        Ok((
+            ProtectedDatabaseKeyStore::Protected(entry("ai.yijie.feat178.chat-db")?),
+            ProtectedReceiptKeyStore::Protected(entry("ai.yijie.feat178.receipts")?),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = scope;
+        Err(ChatError::SecureStorageUnavailable)
+    }
+}
 impl ProtectedDatabaseKeyStore {
     pub fn new(profile: Option<Arc<Feat126SecureStorageProfile>>) -> Result<Self, ChatError> {
         if let Some(secret) = profile

@@ -32,6 +32,7 @@
     "docs:build": "pnpm --dir docs/design docs:build",
     "docs:preview": "pnpm --dir docs/design docs:preview",
     "tauri:dev": "python3 -B scripts/development-client.py start",
+    "tauri:login-local": "python3 -B scripts/login-local.py",
     "daily:prepare": "python3 -B scripts/feat164_primary.py prepare",
     "daily:verify": "python3 -B scripts/feat164_primary.py verify",
     "daily:open": "python3 -B scripts/feat164_primary.py open",

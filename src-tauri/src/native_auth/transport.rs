@@ -233,6 +233,125 @@ impl OperationTransport {
         })
     }
 
+    async fn personal_json(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        tenant: Option<Uuid>,
+        token: &SecretValue,
+        intent: Option<(Uuid, Value)>,
+    ) -> Result<Value, NativeAuthError> {
+        if self.api_origin.as_str() != "https://localhost:19443/" {
+            return Err(NativeAuthError::InvalidConfiguration);
+        }
+        let url = self
+            .api_origin
+            .join(path)
+            .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+        let mut req = self
+            .http
+            .request(method, url)
+            .header(ACCEPT, "application/json")
+            .bearer_auth(token.expose());
+        if let Some(id) = tenant {
+            req = req.header(TENANT_HEADER, id.to_string());
+        }
+        if let Some((key, payload)) = intent {
+            req = req
+                .header(IDEMPOTENCY_HEADER, key.to_string())
+                .header(CONTENT_TYPE, "application/json")
+                .body(
+                    serde_json::to_vec(&payload)
+                        .map_err(|_| NativeAuthError::InvalidConfiguration)?,
+                );
+        }
+        let mut response = req
+            .send()
+            .await
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+        let status = response.status().as_u16();
+        if status == 401 {
+            return Err(NativeAuthError::SessionExpired);
+        }
+        let admission_conflict = status == 409 && path == "/v1/me/conversation-sends";
+        if !matches!(status, 200 | 201) && !admission_conflict {
+            return Err(NativeAuthError::ResponseRejected);
+        }
+        if header_value(&response, CACHE_CONTROL)?.as_deref() != Some("no-store") {
+            return Err(NativeAuthError::ResponseRejected);
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| NativeAuthError::TransportFailed)?
+        {
+            if body.len() + chunk.len() > 16384 {
+                return Err(NativeAuthError::ResponseRejected);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let value: Value =
+            serde_json::from_slice(&body).map_err(|_| NativeAuthError::ResponseRejected)?;
+        if admission_conflict {
+            return Err(super::personal::admission_error(&value));
+        }
+        Ok(value)
+    }
+    pub(crate) async fn open_personal_workspace(
+        &self,
+        token: &SecretValue,
+    ) -> Result<super::personal::Workspace, NativeAuthError> {
+        let data = self
+            .personal_json(
+                reqwest::Method::POST,
+                "/v1/me/personal-workspace",
+                None,
+                token,
+                None,
+            )
+            .await?;
+        let ws: super::personal::Workspace =
+            serde_json::from_value(data).map_err(|_| NativeAuthError::ResponseRejected)?;
+        if ws.user_id.is_nil() || ws.tenant_id.is_nil() {
+            return Err(NativeAuthError::ResponseRejected);
+        }
+        Ok(ws)
+    }
+    pub(crate) async fn personal_admission(
+        &self,
+        tenant: Uuid,
+        token: &SecretValue,
+        key: Uuid,
+        intent: Value,
+    ) -> Result<super::personal::Admission, NativeAuthError> {
+        let result = self
+            .personal_json(
+                reqwest::Method::POST,
+                "/v1/me/conversation-sends",
+                Some(tenant),
+                token,
+                Some((key, intent)),
+            )
+            .await?;
+        super::personal::Admission::from_response(result)
+    }
+    pub(crate) async fn personal_balance(
+        &self,
+        tenant: Uuid,
+        token: &SecretValue,
+        send: Option<Uuid>,
+    ) -> Result<Value, NativeAuthError> {
+        let path = send.map(|id| format!("/v1/me/credits?send_id={id}"));
+        self.personal_json(
+            reqwest::Method::GET,
+            path.as_deref().unwrap_or("/v1/me/credits"),
+            Some(tenant),
+            token,
+            None,
+        )
+        .await
+    }
     pub async fn list_my_tenants(
         &self,
         access_token: &SecretValue,

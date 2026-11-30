@@ -1,0 +1,408 @@
+//! Interactive authentication boundary for the separately packaged account client.
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
+use tokio::sync::{watch, Mutex};
+use uuid::Uuid;
+
+static FRESH: AtomicBool = AtomicBool::new(false);
+static GENERATION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
+static TRANSITION: Mutex<()> = Mutex::const_new(());
+static ACTIVE: Mutex<Option<Workspace>> = Mutex::const_new(None);
+static HOST: std::sync::Mutex<Option<(Workspace, Uuid)>> = std::sync::Mutex::new(None);
+
+pub(crate) fn host_instance() -> Option<Uuid> {
+    HOST.lock().ok()?.as_ref().map(|(_, id)| *id)
+}
+
+fn operator_fd() -> Result<std::os::fd::RawFd, NativeAuthError> {
+    std::env::var("YIJIE_PERSONAL_OPERATOR_FD")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|v| *v > 2)
+        .ok_or(NativeAuthError::InvalidConfiguration)
+}
+
+pub(crate) fn protect_operator_fd() -> Result<(), NativeAuthError> {
+    let fd = operator_fd()?;
+    // Keep the inherited operator channel out of the browser and all children.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(NativeAuthError::InvalidConfiguration);
+    }
+    Ok(())
+}
+
+pub(crate) fn bind_host(workspace: Workspace) -> Result<Uuid, NativeAuthError> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::fd::FromRawFd;
+    use std::os::unix::net::UnixStream;
+    let mut bound = HOST
+        .lock()
+        .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+    if let Some((owner, id)) = *bound {
+        return if owner == workspace {
+            Ok(id)
+        } else {
+            Err(NativeAuthError::InvalidTenant)
+        };
+    }
+    let fd = operator_fd()?;
+    // The launcher passes one socketpair endpoint, inherited only by this client.
+    // Take ownership once even if a failed handshake is retried in this process.
+    static CLAIMED: AtomicBool = AtomicBool::new(false);
+    if CLAIMED.swap(true, Ordering::AcqRel) {
+        return Err(NativeAuthError::InvalidConfiguration);
+    }
+    let mut socket = unsafe { UnixStream::from_raw_fd(fd) };
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(12)))
+        .map_err(|_| NativeAuthError::TransportFailed)?;
+    serde_json::to_writer(&mut socket, &workspace).map_err(|_| NativeAuthError::TransportFailed)?;
+    socket
+        .write_all(b"\n")
+        .map_err(|_| NativeAuthError::TransportFailed)?;
+    let mut reply = String::new();
+    BufReader::new(socket.take(40))
+        .read_line(&mut reply)
+        .map_err(|_| NativeAuthError::TransportFailed)?;
+    let id = Uuid::parse_str(reply.trim_end())
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or(NativeAuthError::InvalidConfiguration)?;
+    *bound = Some((workspace, id));
+    Ok(id)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Workspace {
+    pub(crate) user_id: Uuid,
+    pub(crate) tenant_id: Uuid,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Admission {
+    pub(crate) send_id: Uuid,
+    pub(crate) task_id: Uuid,
+    pub(crate) state: String,
+    claim_deadline: chrono::DateTime<chrono::Utc>,
+}
+
+impl Admission {
+    pub(crate) fn may_start(&self) -> bool {
+        self.state == "accepted" && self.claim_deadline > chrono::Utc::now()
+    }
+    pub(crate) fn from_response(value: serde_json::Value) -> Result<Self, NativeAuthError> {
+        let result: Self =
+            serde_json::from_value(value).map_err(|_| NativeAuthError::ResponseRejected)?;
+        if result.send_id.is_nil()
+            || result.task_id.is_nil()
+            || result.claim_deadline.timestamp() <= 0
+            || !matches!(
+                result.state.as_str(),
+                "accepted" | "dispatching" | "confirmed" | "unknown" | "closed"
+            )
+        {
+            return Err(NativeAuthError::ResponseRejected);
+        }
+        Ok(result)
+    }
+}
+
+pub(crate) fn admission_error(value: &serde_json::Value) -> NativeAuthError {
+    const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+    match (
+        value.get("code").and_then(|v| v.as_str()),
+        value.get("balance_hundredths").and_then(|v| v.as_i64()),
+        value.get("revision").and_then(|v| v.as_i64()),
+    ) {
+        (Some("insufficient_credits"), Some(balance), Some(revision))
+            if (-SAFE_INTEGER..=0).contains(&balance) && (1..=SAFE_INTEGER).contains(&revision) =>
+        {
+            NativeAuthError::InsufficientCredits { balance, revision }
+        }
+        _ => NativeAuthError::ResponseRejected,
+    }
+}
+
+pub(super) fn fresh() -> bool {
+    FRESH.load(Ordering::Acquire)
+}
+pub(crate) fn requested() -> bool {
+    std::env::var("YIJIE_LOGIN_PROFILE").as_deref() == Ok("phone_sms")
+}
+pub(crate) fn fixed_config(c: &NativeAuthConfig) -> bool {
+    c.environment == AuthEnvironment::LocalIntegration
+        && c.issuer.as_str() == "https://localhost:18443/realms/yijie-178"
+        && c.api_origin.as_str() == "https://localhost:19443/"
+        && c.client_id == "yijie-personal-desktop"
+}
+fn advance() -> watch::Receiver<u64> {
+    GENERATION.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+    GENERATION.subscribe()
+}
+impl NativeAuthRuntime {
+    fn personal_service(&self) -> Result<&Arc<AuthService>, NativeAuthError> {
+        let service = self.service_native()?;
+        if !requested() || !fixed_config(service.oidc.native_auth_config()) {
+            return Err(NativeAuthError::InvalidConfiguration);
+        }
+        Ok(service)
+    }
+    pub(crate) async fn personal_login(&self) -> Result<(), NativeAuthError> {
+        let service = self.personal_service()?;
+        let mut cancellation = {
+            let _transition = TRANSITION.lock().await;
+            if ACTIVE.lock().await.is_some() {
+                return Err(NativeAuthError::LoginInProgress);
+            }
+            FRESH.store(false, Ordering::Release);
+            advance()
+        };
+        let epoch = *cancellation.borrow();
+        let perform = async {
+            let callback = LoopbackCallback::bind().await?;
+            let attempt = service.oidc.begin_login(callback.redirect_uri()).await?;
+            open_system_browser(attempt.authorization_url.clone()).await?;
+            let code = callback
+                .wait_for_code(
+                    attempt.expected_state.expose(),
+                    attempt.expected_issuer.as_str(),
+                )
+                .await?;
+            service.oidc.exchange_code(attempt, code.code).await
+        };
+        let tokens = tokio::select! {
+            biased;
+            _=cancellation.changed()=>return Err(NativeAuthError::CallbackRejected),
+            value=perform=>value?,
+        };
+        let _transition = TRANSITION.lock().await;
+        if *GENERATION.borrow() != epoch {
+            service.oidc.revoke(&tokens.refresh_token).await;
+            return Err(NativeAuthError::CallbackRejected);
+        }
+        service.install_issued_tokens(tokens).await?;
+        FRESH.store(true, Ordering::Release);
+        Ok(())
+    }
+    pub(crate) async fn personal_cancel(&self) -> Result<(), NativeAuthError> {
+        self.personal_service()?;
+        let _transition = TRANSITION.lock().await;
+        if ACTIVE.lock().await.is_some() {
+            return Err(NativeAuthError::LoginInProgress);
+        }
+        advance();
+        FRESH.store(false, Ordering::Release);
+        Ok(())
+    }
+    pub(crate) async fn personal_workspace(
+        &self,
+        selected: Option<Uuid>,
+    ) -> Result<Workspace, NativeAuthError> {
+        let service = self.personal_service()?;
+        let epoch = *GENERATION.borrow();
+        if !fresh() {
+            return Err(NativeAuthError::SignedOut);
+        }
+        let token = service.access_token(None).await?;
+        let workspace = service.transport.open_personal_workspace(&token).await?;
+        let tenants = service.list_my_tenants().await?;
+        if tenants.status != 200 {
+            return Err(NativeAuthError::InvalidTenant);
+        }
+        let list = tenants
+            .body
+            .get("tenants")
+            .and_then(|v| v.as_array())
+            .ok_or(NativeAuthError::ResponseRejected)?;
+        let personal = workspace.tenant_id.to_string();
+        if !list
+            .iter()
+            .any(|v| v.get("tenant_id").and_then(|id| id.as_str()) == Some(personal.as_str()))
+            || list.len() != 1 && selected != Some(workspace.tenant_id)
+        {
+            return Err(NativeAuthError::InvalidTenant);
+        }
+        let projection = self
+            .chat_projection(&personal, chrono::Utc::now().timestamp())
+            .await
+            .map_err(|_| NativeAuthError::InvalidTenant)?;
+        if !projection.capabilities.iter().any(|c| c == "task.create") {
+            return Err(NativeAuthError::InvalidTenant);
+        }
+        let _transition = TRANSITION.lock().await;
+        if !fresh() || *GENERATION.borrow() != epoch {
+            return Err(NativeAuthError::SignedOut);
+        }
+        let mut active = ACTIVE.lock().await;
+        if active.is_some_and(|previous| previous != workspace) {
+            return Err(NativeAuthError::InvalidTenant);
+        }
+        *active = Some(workspace);
+        Ok(workspace)
+    }
+    pub(crate) async fn personal_current(&self) -> Result<Workspace, NativeAuthError> {
+        self.personal_service()?;
+        if !fresh() {
+            return Err(NativeAuthError::SignedOut);
+        }
+        ACTIVE
+            .lock()
+            .await
+            .as_ref()
+            .copied()
+            .ok_or(NativeAuthError::SignedOut)
+    }
+    pub(crate) async fn personal_balance(
+        &self,
+        send: Option<Uuid>,
+    ) -> Result<serde_json::Value, NativeAuthError> {
+        let ws = self.personal_current().await?;
+        let service = self.personal_service()?;
+        let epoch = *GENERATION.borrow();
+        let token = service.access_token(None).await?;
+        let result = service
+            .transport
+            .personal_balance(ws.tenant_id, &token, send)
+            .await?;
+        if *GENERATION.borrow() != epoch || !fresh() {
+            return Err(NativeAuthError::SignedOut);
+        }
+        Ok(result)
+    }
+    pub(crate) async fn admit_personal_turn(
+        &self,
+        workspace: Workspace,
+        operation: Uuid,
+        intent: serde_json::Value,
+    ) -> Result<Admission, NativeAuthError> {
+        let epoch = *GENERATION.borrow();
+        if self.personal_current().await? != workspace {
+            return Err(NativeAuthError::InvalidTenant);
+        }
+        let service = self.personal_service()?;
+        let token = service.access_token(None).await?;
+        let result = service
+            .transport
+            .personal_admission(workspace.tenant_id, &token, operation, intent)
+            .await;
+        if *GENERATION.borrow() != epoch || self.personal_current().await? != workspace {
+            return Err(NativeAuthError::SignedOut);
+        }
+        result
+    }
+    pub(crate) async fn qualify_personal_binding(&self) -> Result<(), NativeAuthError> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        use tokio::io::AsyncWriteExt;
+        if std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() != Ok("true") {
+            return Err(NativeAuthError::Disabled);
+        }
+        let account = self.personal_current().await?;
+        let service = self.personal_service()?;
+        let epoch = *GENERATION.borrow();
+        let instance = bind_host(account)?;
+        let bin = std::path::PathBuf::from(
+            std::env::var_os("YIJIE_PERSONAL_HOST_BINARY")
+                .ok_or(NativeAuthError::InvalidConfiguration)?,
+        );
+        let expected = std::env::var("YIJIE_PERSONAL_HOST_SHA256")
+            .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+        let binary = tokio::task::spawn_blocking(move || {
+            if !bin.is_absolute() || bin.canonicalize().ok().as_ref() != Some(&bin) {
+                return Err(NativeAuthError::InvalidConfiguration);
+            }
+            let mut f =
+                std::fs::File::open(&bin).map_err(|_| NativeAuthError::InvalidConfiguration)?;
+            let mut hash = Sha256::new();
+            let mut buffer = [0u8; 32768];
+            loop {
+                let n = f
+                    .read(&mut buffer)
+                    .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buffer[..n]);
+            }
+            if format!("{:x}", hash.finalize()) != expected {
+                return Err(NativeAuthError::InvalidConfiguration);
+            }
+            Ok(bin)
+        })
+        .await
+        .map_err(|_| NativeAuthError::InvalidConfiguration)??;
+        static INTENT: LazyLock<(Uuid, Uuid, Uuid)> =
+            LazyLock::new(|| (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()));
+        let token = service.access_token(None).await?;
+        let admission=service.transport.personal_admission(account.tenant_id,&token,INTENT.0,serde_json::json!({
+            "conversation_ref":INTENT.1,"intent_revision":INTENT.2,"host_instance_id":instance
+        })).await?;
+        if *GENERATION.borrow() != epoch || !fresh() {
+            return Err(NativeAuthError::SignedOut);
+        }
+        let mut cmd = tokio::process::Command::new(binary);
+        cmd.env_clear()
+            .env("YIJIE_ENV", "local")
+            .env("YIJIE_LOGIN_PROFILE", "phone_sms")
+            .env(
+                "YIJIE_PERSONAL_HOME",
+                std::env::var_os("YIJIE_PERSONAL_HOME")
+                    .ok_or(NativeAuthError::InvalidConfiguration)?,
+            )
+            .env("YIJIE_PERSONAL_HOST_INSTANCE", instance.to_string())
+            .arg("--personal-qualify-binding")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let mut child = cmd.spawn().map_err(|_| NativeAuthError::TransportFailed)?;
+        {
+            let mut pipe = child.stdin.take().ok_or(NativeAuthError::TransportFailed)?;
+            pipe.write_all(admission.send_id.to_string().as_bytes())
+                .await
+                .map_err(|_| NativeAuthError::TransportFailed)?;
+        }
+        let result = child
+            .wait_with_output()
+            .await
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+        if !result.status.success()
+            || result.stdout.len() > 256
+            || serde_json::from_slice::<serde_json::Value>(&result.stdout).ok()
+                != Some(serde_json::json!({"bound":true,"native_turn_started":false}))
+        {
+            return Err(NativeAuthError::TransportFailed);
+        }
+        if *GENERATION.borrow() != epoch || !fresh() {
+            return Err(NativeAuthError::SignedOut);
+        }
+        Ok(())
+    }
+    pub(crate) async fn finish_personal_logout(&self) -> Result<(), NativeAuthError> {
+        let service = self.personal_service()?;
+        let _guard = service.refresh_lock.lock().await;
+        *service.storage_blocked.lock().await = true;
+        *service.access.lock().await = None;
+        if let Some(old) = service.load_bound_refresh().await? {
+            if old.absolute_expires_at_epoch_seconds > epoch_seconds()? {
+                service
+                    .oidc
+                    .revoke_checked(&SecretValue::new(old.refresh_token.clone()))
+                    .await?;
+            }
+        }
+        service.store.delete().await
+    }
+    pub(crate) async fn personal_lock(&self) -> Result<(), NativeAuthError> {
+        self.personal_service()?;
+        let _guard = TRANSITION.lock().await;
+        FRESH.store(false, Ordering::Release);
+        advance();
+        *ACTIVE.lock().await = None;
+        Ok(())
+    }
+}

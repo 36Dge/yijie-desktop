@@ -46,6 +46,7 @@ mod migrations;
 mod native_project;
 pub(crate) mod platform_lifecycle;
 mod projectless;
+pub(crate) mod personal_sends;
 mod public_tasks;
 mod runtime_permissions;
 pub mod schedules;
@@ -498,6 +499,68 @@ impl ChatRuntime {
         }
     }
 
+    /// A login client binds one verified workspace per process. A normal, managed
+    /// restart after logout releases every previous account-scoped resource.
+    pub(crate) fn from_personal(
+        base: &std::path::Path,
+        ws: crate::native_auth::personal::Workspace,
+        auth: NativeAuthRuntime,
+    ) -> Result<Self, ChatError> {
+        let scope = database::ChatScope::new(ws.user_id.to_string(), ws.tenant_id.to_string())?;
+        let account_root = personal_sends::account_directory(base, ws)?;
+        let directory = account_root.join("chat");
+        schedules::candidate::private_directory(&directory)?;
+        let authorization = ChatAuthorizationManager::new(&scope)?;
+        let sidecar = if std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() == Ok("true") {
+            None
+        } else {
+            match SidecarSupervisor::for_personal(&account_root) {
+                Ok(supervisor) => Some(Arc::new(supervisor)),
+                Err(error) => {
+                    models::report_candidate_startup_error("personal_host", error);
+                    None
+                }
+            }
+        };
+        Ok(Self {
+            mode: RuntimeMode::Local(LocalChatConfig {
+                schedule_selection: schedules::candidate::Selection::Disabled,
+                chat_directory: directory,
+                demo_fast_secret_directory: None,
+                scope,
+                secure_storage: None,
+                public_tasks: Arc::new(NativePublicTaskControlPlane::new(
+                    auth.clone(),
+                    ws.user_id,
+                    ws.tenant_id,
+                )),
+                demo_fast: false,
+                feat134_streaming_enabled: false,
+                feat136_streaming_enabled: false,
+                feat137_streaming_enabled: false,
+            }),
+            authorization: Some(authorization),
+            worker: Mutex::new(None),
+            initialization: Mutex::new(()),
+            connector_startup: Mutex::new(connectors::StartupState::default()),
+            sidecar,
+            host_bridge: Mutex::new(None),
+            lifecycle: lifecycle::Lifecycle::new(lifecycle::Phase::Recovering),
+            schedule_authority: Some(auth),
+        })
+    }
+    pub(crate) fn matches_personal(&self, ws: crate::native_auth::personal::Workspace) -> bool {
+        matches!(&self.mode,RuntimeMode::Local(c) if c.scope.owner_uuid().ok()==Some(ws.user_id) && c.scope.tenant_uuid().ok()==Some(ws.tenant_id))
+    }
+    pub(crate) async fn verify_personal_storage(
+        &self,
+        workspace: crate::native_auth::personal::Workspace,
+    ) -> Result<(), ChatError> {
+        if !self.matches_personal(workspace) {
+            return Err(ChatError::ScopeDenied);
+        }
+        self.database().await.map(|_| ())
+    }
     async fn database(&self) -> Result<DatabaseWorker, ChatError> {
         if matches!(
             self.lifecycle.phase(),
@@ -530,6 +593,9 @@ impl ChatRuntime {
                         directory.join("receipt-hmac-v1.secret"),
                     )?,
                 ),
+                None if crate::native_auth::personal::requested() => {
+                    keychain::personal_stores(&config.scope)?
+                }
                 None => (
                     ProtectedDatabaseKeyStore::new(config.secure_storage.clone())?,
                     ProtectedReceiptKeyStore::new(config.secure_storage.clone())?,
@@ -551,6 +617,14 @@ impl ChatRuntime {
                 self.lifecycle.clone(),
             )
             .await?
+        } else if crate::native_auth::personal::requested() {
+            DatabaseWorker::start_with_schedule_storage(
+                directory,
+                scope,
+                Box::new(key_store),
+                Box::new(receipt_key_store),
+                schedules::ScheduleStorageMode::ManagementFoundation,
+            )?
         } else {
             DatabaseWorker::start(
                 directory,

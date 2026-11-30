@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { personalLoginEnabled } from "../authorization/personal-profile";
 import type { components } from "./generated/turn-credits.gen";
 
 export type CreditView = components["schemas"]["CreditView"];
@@ -6,7 +7,11 @@ type Turn = Readonly<{sessionId: string; turnId: string}>;
 
 export async function readCredits(contextId: string, turn: Turn | null): Promise<CreditView> {
   const requestId = crypto.randomUUID();
-  const reply = await invoke<{requestId: string; schemaVersion: number; data: CreditView}>(
+  const reply = personalLoginEnabled
+    ? {requestId, schemaVersion: 1, data: await invoke<CreditView>("personal_read_balance", {
+        contextId: turn ? contextId : null, sessionId: turn?.sessionId ?? null, turnId: turn?.turnId ?? null,
+      })}
+    : await invoke<{requestId: string; schemaVersion: number; data: CreditView}>(
     "chat_read_credits_v1", {request: {contextId, requestId, schemaVersion: 1, payload: turn}},
   );
   const value = reply?.data;

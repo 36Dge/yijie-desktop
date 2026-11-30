@@ -256,7 +256,7 @@ pub struct StartTurnDispatch {
     pub input: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum DraftContentBlock {
     Text(String),
     SelectedText {

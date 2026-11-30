@@ -4,10 +4,22 @@ import type { SkillMessagePlacement, SubmittedSkillText } from "../domain/chat-s
 // A presentation receipt for an accepted local turn. The authorized message
 // supplies the text and skill identities. This stores only placement and how
 // many leading references came from the picker, before any named in the text.
+import { workspaceMemoryScope, workspaceStorage } from "../authorization/personal-workspace";
+
 const legacyPrefix = "yijie.desktop.ui.skill-positions.v1:";
 const markerPrefix = "yijie.desktop.ui.skill-positions.v2:";
 interface Placement extends SkillMessagePlacement { length: number }
 const recent = shallowReactive(new Map<string, Placement>());
+let lastScope = workspaceMemoryScope();
+
+function currentPlacements() {
+  const scope = workspaceMemoryScope();
+  if (scope !== lastScope) {
+    recent.clear();
+    lastScope = scope;
+  }
+  return scope === null ? undefined : recent;
+}
 
 export function rememberSubmittedSkillText(session: string, turn: string, submission: SubmittedSkillText, pickedCount: number) {
   // A user can also type a legacy $mention line or a marker as literal text.
@@ -15,13 +27,13 @@ export function rememberSubmittedSkillText(session: string, turn: string, submis
   const key = `${markerPrefix}${session}:${turn}`;
   const value = { length: submission.text.length, offsets: [...submission.markerStarts], pickedCount,
     ...(submission.prefixLength !== undefined && { prefixLength: submission.prefixLength }) };
-  recent.set(key, value);
-  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* usable for this visit */ }
+  currentPlacements()?.set(key, value);
+  try { workspaceStorage(window.localStorage).setItem(key, JSON.stringify(value)); } catch { /* usable for this visit */ }
 }
 
 function readPlacement(key: string, length: number, minimum: number, count?: number): Placement | undefined {
   try {
-    const value = recent.get(key) ?? JSON.parse(window.localStorage.getItem(key) ?? "null");
+    const value = currentPlacements()?.get(key) ?? JSON.parse(workspaceStorage(window.localStorage).getItem(key) ?? "null");
     if (value?.length === length && Array.isArray(value.offsets) && value.offsets.length <= 256 &&
       (count === undefined || value.offsets.length === count) &&
       value.offsets.every((offset: number) => Number.isSafeInteger(offset) && offset >= minimum && offset <= length) &&
@@ -40,9 +52,10 @@ export function readSubmittedSkillPlacement(session: string, turn: string, lengt
 
 export function forgetSessionSkillPositions(session: string) {
   const belongsToSession = (key: string) => key.startsWith(`${legacyPrefix}${session}:`) || key.startsWith(`${markerPrefix}${session}:`);
-  for (const key of recent.keys()) if (belongsToSession(key)) recent.delete(key);
+  const memory = currentPlacements();
+  if (memory) for (const key of memory.keys()) if (belongsToSession(key)) memory.delete(key);
   try {
-    const storage = window.localStorage;
+    const storage = workspaceStorage(window.localStorage);
     for (let i = storage.length - 1; i >= 0; i--) {
       const key = storage.key(i);
       if (key && belongsToSession(key)) storage.removeItem(key);

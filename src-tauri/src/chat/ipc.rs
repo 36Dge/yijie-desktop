@@ -4204,6 +4204,14 @@ fn request_schema_version(raw: &Value) -> Option<u8> {
         .and_then(|value| u8::try_from(value).ok())
 }
 
+pub(super) fn personal_content_blocks(
+    raw: Value,
+    operation: Uuid,
+) -> Result<Vec<DraftContentBlock>, ChatError> {
+    let blocks = serde_json::from_value(raw).map_err(|_| ChatError::InvalidInput)?;
+    draft_content_blocks(blocks, operation).map_err(|_| ChatError::InvalidInput)
+}
+
 fn draft_content_blocks(
     blocks: Vec<TurnContentBlockPayload>,
     request_id: Uuid,

@@ -313,12 +313,41 @@ async fn execute(
     }
     let before = ui.clone();
     let rid = request_id.clone();
+    let personal = if crate::native_auth::personal::requested() {
+        let now = execution::now()?;
+        let ws = authority
+            .personal_current()
+            .await
+            .map_err(|_| E::ScopeDenied)?;
+        let projection = authority
+            .chat_projection(&ws.tenant_id.to_string(), now)
+            .await
+            .map_err(|_| E::ScopeDenied)?;
+        if authority
+            .personal_current()
+            .await
+            .map_err(|_| E::ScopeDenied)?
+            != ws
+        {
+            return Err(E::ScopeDenied.into());
+        }
+        Some(super::ScheduleAuthority::personal(
+            ws.user_id,
+            &projection,
+            now,
+        )?)
+    } else {
+        None
+    };
     let (result, scope) = worker
         .call(move |repo| {
             let scope = repo.scope.clone();
             let result = (|| {
                 let n = execution::now()?;
-                let mut a = authority.schedule_authority(n)?;
+                let mut a = match personal {
+                    Some(grant) => grant,
+                    None => authority.schedule_authority(n)?,
+                };
                 let capability = match permission {
                     "manage" => ScheduleCapability::ScheduleManage,
                     "run" => ScheduleCapability::ScheduleRun,

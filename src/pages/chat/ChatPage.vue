@@ -10,6 +10,8 @@ import { completedTurnAnswer } from "../../domain/conversation-process";
 import { traceIsLive } from "../../domain/conversation-activity-presentation";
 import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
 import ChatTurnCredits from "../../components/chat/ChatTurnCredits.vue";
+import { formatCredits } from "../../api/turn-credits";
+import { InsufficientPersonalCredits, PersonalSendAlreadyProcessed } from "../../api/personal-sends";
 import ChatAnswerActions from "../../components/chat/ChatAnswerActions.vue";
 import { liveAnswerArrivalKey } from "../../composables/useChatTextReveal";
 import { computed, inject, provide, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
@@ -407,6 +409,21 @@ const composerSubmissionState = computed<ChatComposerSubmissionState>(() => {
 const actionErrorCode = ref<string | null>(null);
 const transientNotice = ref<string | null>(null);
 const permissionDialogOpen = ref(false);
+const insufficientCredits = shallowRef<InsufficientPersonalCredits | null>(null);
+let creditDialogContext: string | undefined;
+let creditDialogRoute = "";
+watch([() => route.fullPath, () => chatStore.context?.contextId], () => {
+  insufficientCredits.value = null;
+});
+function restoreCreditDialogFocus() {
+  if (chatStore.context?.contextId === creditDialogContext && route.fullPath === creditDialogRoute) {
+    composer.value?.focusInput?.();
+  }
+}
+function dismissInsufficientCredits() {
+  insufficientCredits.value = null;
+  void nextTick(restoreCreditDialogFocus);
+}
 const dragActive = ref(false);
 const reasoningItems = ref<Readonly<Record<string, readonly ChatReasoningItem[]>>>({});
 const reasoningLoading = ref<ReadonlySet<string>>(new Set());
@@ -1245,7 +1262,13 @@ async function submitDraft(recoverExpert: boolean): Promise<void> {
     focusRestoreTarget = chatComposerDraftKey(result.sessionId);
   } catch (error: unknown) {
     if (sameTarget()) {
-      if (turnExpert && error instanceof ExpertClientError) {
+      if (error instanceof InsufficientPersonalCredits) {
+        creditDialogContext = contextAtStart;
+        creditDialogRoute = routeAtStart;
+        insufficientCredits.value = error;
+      } else if (error instanceof PersonalSendAlreadyProcessed) {
+        transientNotice.value = "这次发送已有受理记录。请核对原会话的执行状态，草稿已保留。";
+      } else if (turnExpert && error instanceof ExpertClientError) {
         // A failed check cannot turn a retained original into a definite rejection.
         if (!expertSubmission.value || !["outcome_unknown", "operation_pending", "temporarily_unavailable"].includes(error.code)) {
           expertSubmitError.value = error.code;
@@ -1256,7 +1279,7 @@ async function submitDraft(recoverExpert: boolean): Promise<void> {
     submitting.value = false;
     await nextTick();
     if (
-      focusSnapshot !== null &&
+      !insufficientCredits.value && focusSnapshot !== null &&
       composerDraftTargetKey.value === focusRestoreTarget &&
       !timelineSelectionActive()
     ) composer.value?.restoreInputFocus(focusSnapshot);
@@ -1873,6 +1896,15 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
 
   </ChatDocumentWorkspace>
 
+  <n-modal :show="insufficientCredits !== null" :mask-closable="false"
+    :return-focus-on-close="false" @update:show="shown => { if (!shown) dismissInsufficientCredits() }" @after-leave="restoreCreditDialogFocus">
+    <n-card class="permission-dialog" role="alertdialog" aria-modal="true" aria-label="积分不足" title="积分不足" :bordered="false">
+      <p v-if="insufficientCredits">当前余额为 {{ formatCredits(insufficientCredits.balance) }} 积分，暂时无法发送新的对话任务。</p>
+      <div class="permission-dialog__actions">
+        <button type="button" autofocus class="yj-control yj-control--regular" @click="dismissInsufficientCredits">我知道了</button>
+      </div>
+    </n-card>
+  </n-modal>
   <n-modal v-model:show="permissionDialogOpen" :mask-closable="true">
     <n-card class="permission-dialog" title="权限审批" role="dialog" aria-modal="true" :bordered="false">
       <div class="permission-dialog__status">

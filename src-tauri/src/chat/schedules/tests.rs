@@ -457,6 +457,20 @@ fn feat155_storage_scoped_targets_and_compatible_deletion() {
 }
 
 #[test]
+fn personal_plan_management_uses_the_verified_account_grant() {
+    use super::execution_generated::ScheduleCapability;
+    let owner=Uuid::now_v7();
+    let tenant=Uuid::now_v7();
+    let here=ChatScope::new(owner.to_string(),tenant.to_string()).unwrap();
+    let projection=crate::native_auth::NativeChatProjection{tenant_id:tenant,authorization_revision:3,expires_at:120,
+        capabilities:vec!["schedule.read".into(),"task.read".into(),"task.create".into()]};
+    let grant=super::ScheduleAuthority::personal(owner,&projection,100).unwrap();
+    assert!(grant.require(&here,ScheduleCapability::ScheduleManage,101).is_ok());
+    assert!(grant.require(&scope(),ScheduleCapability::ScheduleRead,101).is_err());
+    assert!(grant.require(&here,ScheduleCapability::ScheduleManage,121).is_err());
+}
+
+#[test]
 fn feat155_storage_recovery_is_bounded_and_rollback_does_not_rewind() {
     let root = Temp::new();
     let owner = scope();

@@ -130,6 +130,7 @@ pub(crate) fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
 
 #[derive(Default)]
 pub(crate) struct ExitOwner {
+    reopen_login: AtomicBool,
     started: AtomicBool,
     ready: AtomicBool,
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
@@ -138,7 +139,20 @@ impl ExitOwner {
     pub(crate) fn ready(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
     }
+    pub(crate) fn reopen_personal_login(&self, app: tauri::AppHandle) {
+        self.reopen_login.store(true, Ordering::SeqCst);
+        self.request(app);
+    }
     pub(crate) fn request(&self, app: tauri::AppHandle) {
+        if crate::native_auth::personal::requested() && app.try_state::<ChatRuntime>().is_none() {
+            self.ready.store(true, Ordering::SeqCst);
+            app.exit(if self.reopen_login.load(Ordering::SeqCst) {
+                87
+            } else {
+                0
+            });
+            return;
+        }
         app.state::<ChatRuntime>()
             .lifecycle
             .transition(Phase::Stopping);
@@ -212,7 +226,8 @@ impl ExitOwner {
                 .transition(Phase::Stopped);
             app.state::<ExitOwner>().ready.store(true, Ordering::SeqCst);
             eprintln!("FEAT-164 normal app cleanup complete");
-            app.exit(0);
+            let reopen = app.state::<ExitOwner>().reopen_login.load(Ordering::SeqCst);
+            app.exit(if reopen { 87 } else { 0 });
         });
         if let Ok(mut owner) = self.task.lock() {
             *owner = Some(task);

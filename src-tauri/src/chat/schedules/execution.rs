@@ -28,6 +28,34 @@ pub(crate) struct ScheduleAuthority {
     capabilities: Vec<ScheduleCapability>,
 }
 impl ScheduleAuthority {
+    pub(crate) fn personal(
+        owner: Uuid,
+        projection: &crate::native_auth::NativeChatProjection,
+        now: i64,
+    ) -> Result<Self, Error> {
+        if owner.is_nil() || projection.tenant_id.is_nil() || projection.expires_at <= now {
+            return Err(Error::ScopeDenied);
+        }
+        let has = |key: &str| projection.capabilities.iter().any(|name| name == key);
+        let mut capabilities = Vec::new();
+        if has("schedule.read") && has("task.read") {
+            capabilities.push(ScheduleCapability::ScheduleRead);
+            if has("task.create") {
+                capabilities.push(ScheduleCapability::ScheduleManage);
+            }
+        }
+        Ok(Self {
+            owner: owner.to_string(),
+            tenant: projection.tenant_id.to_string(),
+            revision: projection
+                .authorization_revision
+                .try_into()
+                .map_err(|_| Error::ScopeDenied)?,
+            issued_at: now,
+            expires_at: projection.expires_at,
+            capabilities,
+        })
+    }
     pub(crate) fn local(now: i64) -> Result<Self, Error> {
         use crate::local_profile::*;
         if !(0..=253402300559).contains(&now) {

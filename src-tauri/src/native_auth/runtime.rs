@@ -69,6 +69,9 @@ struct CapabilityProjectionBody {
     capabilities: Vec<String>,
 }
 
+#[path = "personal.rs"]
+pub(crate) mod personal;
+
 #[derive(Clone)]
 pub struct NativeAuthRuntime {
     mode: RuntimeMode,
@@ -206,7 +209,9 @@ impl NativeAuthRuntime {
         secure_storage_invalid: bool,
         local_profile: LocalRuntimeProfile,
     ) -> Self {
-        if secure_storage_invalid {
+        if secure_storage_invalid
+            || (personal::requested() && (profile.is_some() || local_profile.is_demo_fast()))
+        {
             return Self {
                 mode: RuntimeMode::Invalid,
                 #[cfg(feature = "feat128-s10-runtime")]
@@ -220,7 +225,9 @@ impl NativeAuthRuntime {
                 Ok(None) => RuntimeMode::Disabled,
                 Err(_) => RuntimeMode::Invalid,
                 Ok(Some(config)) => {
-                    if !test_storage_environment_allowed(profile.as_deref(), config.environment) {
+                    if (personal::requested() && !personal::fixed_config(&config))
+                        || !test_storage_environment_allowed(profile.as_deref(), config.environment)
+                    {
                         return Self {
                             mode: RuntimeMode::Invalid,
                             #[cfg(feature = "feat128-s10-runtime")]
@@ -270,6 +277,9 @@ impl NativeAuthRuntime {
     }
 
     pub async fn login(&self) -> Result<AuthStatus, CommandError> {
+        if personal::requested() {
+            return Err(NativeAuthError::Disabled.into());
+        }
         if matches!(self.mode, RuntimeMode::DemoFast) {
             return Ok(AuthStatus::SignedIn);
         }
@@ -281,6 +291,9 @@ impl NativeAuthRuntime {
         username: &str,
         password: &str,
     ) -> Result<AuthStatus, CommandError> {
+        if personal::requested() {
+            return Err(NativeAuthError::Disabled.into());
+        }
         if matches!(self.mode, RuntimeMode::DemoFast) {
             return Ok(AuthStatus::SignedIn);
         }
@@ -291,6 +304,9 @@ impl NativeAuthRuntime {
     }
 
     pub async fn logout(&self) -> Result<AuthStatus, CommandError> {
+        if personal::requested() {
+            return Err(NativeAuthError::Disabled.into());
+        }
         #[cfg(feature = "feat128-s10-runtime")]
         if self.feat128_s10d_authority.swap(false, Ordering::SeqCst) {
             return Ok(AuthStatus::SignedOut);
@@ -487,6 +503,9 @@ impl NativeAuthRuntime {
         operation_id: uuid::Uuid,
         client_reference_id: uuid::Uuid,
     ) -> NativePublicTaskOutcome {
+        if personal::requested() {
+            return NativePublicTaskOutcome::BlockedAuth;
+        }
         if expected_owner_user_id.is_nil()
             || expected_tenant_id.is_nil()
             || expected_authorization_revision == 0
@@ -842,7 +861,7 @@ fn map_projection_native_error(error: NativeAuthError) -> NativeProjectionError 
         NativeAuthError::SignedOut | NativeAuthError::SessionExpired => {
             NativeProjectionError::Unauthenticated
         }
-        NativeAuthError::InvalidTenant | NativeAuthError::ResponseRejected => {
+        NativeAuthError::InvalidTenant | NativeAuthError::ResponseRejected | NativeAuthError::InsufficientCredits { .. } => {
             NativeProjectionError::Invalid
         }
         NativeAuthError::Disabled
@@ -1191,6 +1210,9 @@ impl AuthService {
     }
 
     async fn status(&self) -> Result<AuthStatus, NativeAuthError> {
+        if personal::requested() && !personal::fresh() {
+            return Ok(AuthStatus::SignedOut);
+        }
         if *self.storage_blocked.lock().await {
             return Ok(AuthStatus::SignedOut);
         }
@@ -1219,6 +1241,9 @@ impl AuthService {
         &self,
         rejected_token: Option<&SecretValue>,
     ) -> Result<SecretValue, NativeAuthError> {
+        if personal::requested() && !personal::fresh() {
+            return Err(NativeAuthError::SignedOut);
+        }
         if *self.storage_blocked.lock().await {
             return Err(NativeAuthError::SignedOut);
         }

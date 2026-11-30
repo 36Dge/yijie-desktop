@@ -1350,6 +1350,9 @@ impl ConversationApplication {
         create_operation_id: Uuid,
         authorization_revision: u64,
     ) -> Result<PendingConversation, ChatError> {
+        if crate::native_auth::personal::requested() {
+            return Err(ChatError::ScopeDenied);
+        }
         let project_id = match project_id {
             Some(project_id) => project_id,
             None => {
@@ -1377,6 +1380,9 @@ impl ConversationApplication {
         operation_id: Uuid,
         authorization_revision: u64,
     ) -> Result<PendingConversation, ChatError> {
+        if crate::native_auth::personal::requested() {
+            return Err(ChatError::ScopeDenied);
+        }
         let project_id = match project_id {
             Some(project_id) => project_id,
             None => {
@@ -1401,6 +1407,9 @@ impl ConversationApplication {
         input: String,
         operation_id: Uuid,
     ) -> Result<Uuid, ChatError> {
+        if crate::native_auth::personal::requested() {
+            return Err(ChatError::ScopeDenied);
+        }
         self.database
             .enqueue_turn(session_id, input, operation_id)
             .await
@@ -1412,6 +1421,9 @@ impl ConversationApplication {
         blocks: Vec<DraftContentBlock>,
         operation_id: Uuid,
     ) -> Result<Uuid, ChatError> {
+        if crate::native_auth::personal::requested() {
+            return Err(ChatError::ScopeDenied);
+        }
         self.database
             .enqueue_turn_multimodal(session_id, blocks, operation_id)
             .await
@@ -1977,6 +1989,26 @@ impl ConversationApplication {
     }
 
     async fn dispatch_host(&self, operation: Uuid, epoch: u64) -> Result<HostBridge, ChatError> {
+        if crate::native_auth::personal::requested() {
+            let account = self
+                .schedule_authority
+                .as_ref()
+                .ok_or(ChatError::ScopeDenied)?
+                .personal_current()
+                .await
+                .map_err(|_| ChatError::ScopeDenied)?;
+            self.database
+                .call(move |r| {
+                    if r.scope.owner_uuid()? != account.user_id
+                        || r.scope.tenant_uuid()? != account.tenant_id
+                    {
+                        return Err(ChatError::ScopeDenied);
+                    }
+                    Ok(())
+                })
+                .await?;
+            self.lifecycle.validate(epoch)?;
+        }
         let host = super::schedules::dispatch::admitted_host(
             &self.database,
             self.host()?,
@@ -2435,9 +2467,16 @@ impl ConversationApplication {
                     .await
                 } else {
                     self.lifecycle.validate(epoch)?;
+                    let host_operation = if crate::native_auth::personal::requested() {
+                        self.database
+                            .call(move |repo| repo.personal_dispatch_id(operation))
+                            .await?
+                    } else {
+                        operation
+                    };
                     host.start_turn_v2(
                         dispatch.agent_session_id,
-                        dispatch.operation_id,
+                        host_operation,
                         &dispatch.content_blocks,
                         &trace,
                     )

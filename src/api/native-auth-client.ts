@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { personalLoginEnabled } from "../authorization/personal-profile";
+import { requestPersonalLogout } from "../authorization/personal-logout";
 
 export type NativeAuthStatus = "disabled" | "signed_out" | "signed_in";
 
@@ -82,6 +84,7 @@ export function createNativeAuthClient(
       return status;
     },
     async logout() {
+      if (personalLoginEnabled) { requestPersonalLogout(); return "signed_out"; }
       const status = await run("logout");
       if (status !== "signed_out") {
         throw new NativeAuthClientError("logout");

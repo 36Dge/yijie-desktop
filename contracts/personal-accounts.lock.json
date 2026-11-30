@@ -1,0 +1,9 @@
+{
+  "version": "0.1.0",
+  "repository": "yijie-contracts",
+  "commit": "71beb21a50b850803e9f7bb72e18ec9a54bc1727",
+  "files": {
+    "openapi/public/personal-accounts.yaml": "f3bbc8fd72624955e36e7adc27194824d25197a183a45ad314eb6f7048b35d11",
+    "src/api/generated/personal-accounts.gen.ts": "7ada43eb32bb38015c0e150df674735919cb921b764a209e65f98693b3122496"
+  }
+}

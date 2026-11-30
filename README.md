@@ -39,6 +39,8 @@ FEAT-164 原主工作目录日常模式：在本仓用 `pnpm daily:prepare --gen
 
 ## 本地开发
 
+FEAT-178 的受控手机号登录候选使用独立入口 `pnpm tauri:login-local`。签名配置、阿里云凭据弹窗和验收入口见[本地账号客户端](docs/personal-login-local.md)。
+
 标准 Tauri 本地启动默认使用无需用户登录的 Demo 快速闭环入口：
 
 ```bash

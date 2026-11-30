@@ -14,6 +14,7 @@ pub enum NativeAuthError {
     InvalidTenant,
     TransportFailed,
     ResponseRejected,
+    InsufficientCredits { balance: i64, revision: i64 },
 }
 
 impl NativeAuthError {
@@ -30,6 +31,7 @@ impl NativeAuthError {
             Self::InvalidTenant => "native_auth_tenant_invalid",
             Self::TransportFailed => "native_auth_transport_failed",
             Self::ResponseRejected => "native_auth_response_rejected",
+            Self::InsufficientCredits { .. } => "insufficient_credits",
         }
     }
 
@@ -46,6 +48,7 @@ impl NativeAuthError {
             Self::InvalidTenant => "The tenant identifier is invalid.",
             Self::TransportFailed => "The requested operation could not be completed.",
             Self::ResponseRejected => "The service response was rejected.",
+            Self::InsufficientCredits { .. } => "The account has insufficient credits.",
         }
     }
 }

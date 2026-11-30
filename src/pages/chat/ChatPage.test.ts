@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { chatRenderMeasurements, setChatRenderMeasurementEnabled } from "../../domain/chat-render-performance";
 import ChatAttachmentChip from "../../components/chat/ChatAttachmentChip.vue";
+import { InsufficientPersonalCredits } from "../../api/personal-sends";
 import { createExpertNativeClient, ExpertClientError, expertNativeClient } from "../../api/expert-native-client";
 import { expertDisplay, expertEntry, expertSnapshot } from "../../test/expert-fixture";
 import { usePermissionStore } from "../../stores/permission.store";
@@ -1536,6 +1537,29 @@ describe("FEAT-126 ChatPage", () => {
     expect(wrapper.findComponent(ChatArtifactList).exists()).toBe(false);
     expect(wrapper.text()).toContain("safe-metadata.txt");
   });
+
+  it.each([[false, 0, "0.00"], [true, -25, "−0.25"]] as const)(
+    "retains the draft and shows the server balance for a refused personal send (reply %s)",
+    async (reply, amount, formatted) => {
+      const path = reply ? `/chat/${SESSION_ID}` : "/chat";
+      const { wrapper, store, router } = await mountPage(path, reply);
+      const send = vi.spyOn(store, reply ? "submitTurnWithResult" : "createSessionWithResult")
+        .mockRejectedValue(new InsufficientPersonalCredits(amount, 4));
+      const input = wrapper.get("textarea");
+      await input.setValue("保留我的草稿");
+      await wrapper.get('[aria-label="发送任务"]').trigger("click");
+      await flushPromises();
+      const modal = document.querySelector<HTMLElement>('[role="alertdialog"][aria-label="积分不足"]');
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(modal?.textContent).toContain(`当前余额为 ${formatted} 积分`);
+      expect(modal?.querySelector("button")?.textContent).toBe("我知道了");
+      modal?.querySelector("button")?.click();
+      await flushPromises();
+      expect(input.element.value).toBe("保留我的草稿");
+      expect(router.currentRoute.value.path).toBe(path);
+      await vi.waitFor(() => expect(document.activeElement).toBe(input.element));
+    },
+  );
 
   it("creates exactly one session from the real composer and routes only after success", async () => {
     const { wrapper, store, router } = await mountPage("/chat");

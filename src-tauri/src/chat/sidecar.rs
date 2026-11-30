@@ -769,6 +769,52 @@ impl SidecarSupervisor {
             return Err(ChatError::InvalidConfiguration);
         }
         let config = SidecarConfig::from_environment()?;
+        Self::new_supervisor(config, demo_fast, skill_roots)
+    }
+
+    pub(super) fn for_personal(root: &Path) -> Result<Self, ChatError> {
+        let host_home = root.join("host");
+        let runtime_home = root.join("runtime");
+        super::schedules::candidate::private_directory(&host_home)?;
+        super::schedules::candidate::private_directory(&runtime_home)?;
+        let binary = required_absolute_file("YIJIE_PERSONAL_HOST_BINARY")?;
+        if Some(file_sha256(&binary)?) != std::env::var("YIJIE_PERSONAL_HOST_SHA256").ok() {
+            return Err(ChatError::InvalidConfiguration);
+        }
+        let key = optional_absolute_regular_file("YIJIE_PERSONAL_MODEL_KEY_FILE")?
+            .ok_or(ChatError::InvalidConfiguration)?;
+        let config = SidecarConfig {
+            binary,
+            host_home,
+            port: 19446,
+            codex_binary: Some(required_absolute_file("YIJIE_PERSONAL_RUNTIME_BINARY")?),
+            codex_manifest: Some(
+                optional_absolute_regular_file("YIJIE_PERSONAL_RUNTIME_MANIFEST")?
+                    .ok_or(ChatError::InvalidConfiguration)?,
+            ),
+            codex_home: Some(runtime_home),
+            test_profile: None,
+            artifact_v3_enabled: false,
+            feat128_s10_profile: false,
+            minimax_provider_enabled: true,
+            image_generation_enabled: false,
+            feat134_streaming_enabled: false,
+            feat136_command_tool_items_enabled: false,
+            feat137_command_approval_enabled: false,
+            minimax_api_key_file: Some(key),
+            chat_models_enabled: false,
+            kimi_api_key_file: None,
+            kimi_k31_execution_paused: false,
+            kimi_k31_allow_managed_predecessor: false,
+        };
+        Self::new_supervisor(Some(config), false, None)
+    }
+
+    fn new_supervisor(
+        config: Option<SidecarConfig>,
+        demo_fast: bool,
+        skill_roots: Option<SkillRoots>,
+    ) -> Result<Self, ChatError> {
         let state = if config.is_some() {
             SidecarState::Stopped
         } else {
@@ -1060,6 +1106,18 @@ impl SidecarSupervisor {
                 ),
                 ("PATH", "/usr/bin:/bin".to_owned()),
             ]);
+        }
+        if crate::native_auth::personal::requested() {
+            let id = crate::native_auth::personal::host_instance()
+                .ok_or(ChatError::InvalidConfiguration)?;
+            command
+                .env("YIJIE_LOGIN_PROFILE", "phone_sms")
+                .env("YIJIE_PERSONAL_HOST_INSTANCE", id.to_string())
+                .env(
+                    "YIJIE_PERSONAL_HOME",
+                    std::env::var_os("YIJIE_PERSONAL_HOME")
+                        .ok_or(ChatError::InvalidConfiguration)?,
+                );
         }
         if super::connectors::local_acceptance::enabled() {
             let mut options=std::fs::OpenOptions::new();options.create(true).append(true);

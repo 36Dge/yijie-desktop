@@ -27,6 +27,7 @@ use chat::{
 };
 use local_profile::LocalRuntimeProfile;
 use native_auth::NativeAuthRuntime;
+mod personal_account;
 #[cfg(not(feature = "feat126-s10-driver"))]
 use native_auth::{AuthStatus, CommandError, OperationResponse};
 #[cfg(not(feature = "feat126-s10-driver"))]
@@ -121,11 +122,25 @@ async fn get_my_capabilities(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Err(error) = document_application::bootstrap() {
+    let context = tauri::generate_context!();
+    let account = native_auth::personal::requested();
+    if account != (context.config().identifier == "ai.yijie.feat178.desktop")
+        || (account
+            && (std::env::var("YIJIE_ENV").as_deref() != Ok("local")
+                || std::env::var_os("YIJIE_LOCAL_PROFILE").is_some()
+                || native_auth::personal::protect_operator_fd().is_err()))
+    {
+        eprintln!("Local account client configuration mismatch");
+        return;
+    }
+    if let Err(error) = if account {
+        Ok(())
+    } else {
+        document_application::bootstrap()
+    } {
         eprintln!("Document application startup unavailable: {error}");
         return;
     }
-    let context = tauri::generate_context!();
     let isolated_migration = std::env::args().any(|arg| arg == "--feat164-migrate-isolated-k3");
     let daily_migration = std::env::args().any(|arg| arg == "--feat164-migrate-daily-k3");
     if isolated_migration || daily_migration {
@@ -376,6 +391,11 @@ pub fn run() {
             };
             let skill_roots = skill_runtime.roots();
             app.manage(skill_runtime);
+            if account {
+                #[cfg(target_os = "macos")]
+                chat::exit_owner::install_system_quit(app.handle())?;
+                return Ok(());
+            }
             app.manage(ChatRuntime::from_environment(
                 app_data_directory,
                 chat_secure_storage.clone(),
@@ -451,6 +471,14 @@ pub fn run() {
         chat::schedules::ipc_commands_generated::schedule_preview_rerun_v1,
         chat::schedules::ipc_commands_generated::schedule_confirm_rerun_v1,
         runtime_health,
+        personal_account::personal_login,
+        personal_account::personal_cancel_login,
+        personal_account::personal_open_workspace,
+        personal_account::personal_qualification_enabled,
+        personal_account::personal_qualify_binding,
+        personal_account::personal_read_balance,
+        chat::personal_sends::personal_submit_turn,
+        personal_account::personal_logout,
         native_auth_login,
         native_auth_local_whitelist_login,
         native_auth_logout,

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { personalLoginEnabled } from "./authorization/personal-profile";
 import {
   demoFastLocalProfileEnabled,
   shouldResetDemoFastStartupPath,
@@ -34,6 +35,10 @@ if ([featureDriverEnabled, feat128S7bRuntimeEnabled, feat128S10dRuntimeEnabled].
       }
     });
   }
+} else if (import.meta.env.VITE_YIJIE_LOGIN_PROFILE === "phone_sms") {
+  if (!root || !personalLoginEnabled) throw new Error("personal_profile_invalid");
+  void Promise.all([import("vue"), import("./pages/access/PersonalLoginApp.vue"), import("./styles/main.css"), import("./styles/component-colors.css")])
+    .then(([{createApp}, {default: Login}]) => createApp(Login).mount(root));
 } else {
   if (root === null) throw new Error("application_root_missing");
   void (async () => {
