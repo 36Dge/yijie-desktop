@@ -139,7 +139,7 @@ def service(binary,args,e):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     args=parser.add_mutually_exclusive_group()
-    for flag in ["prepare","build-only","configure","sms-status","authorize-sms","trust","status","stop","qualify"]:
+    for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
     os.umask(0o077)
@@ -147,8 +147,10 @@ def main():
         what="status" if opts.status else "stop" if opts.stop else "trust"
         subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/personal-local.py"),what],check=True);return
     adapter=infra.BUILD/"personal-sms"
-    if opts.sms_status or opts.authorize_sms:
+    if opts.sms_status or opts.authorize_sms or opts.diagnose_sms:
         infra.build()
+        if opts.diagnose_sms:
+            return subprocess.run([adapter,"diagnose"],env=infra.env()).returncode
         if opts.authorize_sms:
             result=subprocess.run([adapter,"authorize"],env=infra.env())
             if result.returncode:sys.exit(result.returncode)
@@ -199,11 +201,13 @@ def main():
                     break
                 if code!=87:
                     if code:raise infra.LocalError("账号客户端异常退出。")
-                    if opts.qualify:raise infra.LocalError("未观察到本轮真实登录后的 Host 绑定。")
+                    if opts.qualify:
+                        print("账号客户端已正常关闭，本轮尚未完成登录后的 Host 绑定验证。",file=sys.stderr)
+                        return 1
                     break
 
 if __name__=="__main__":
-    try:main()
+    try:sys.exit(main())
     except SmsConfigurationCancelled as e:
         print(e,file=sys.stderr);sys.exit(2)
     except (SigningRequired,infra.LocalError) as e:
