@@ -40,7 +40,8 @@ type Error = wire::ErrorCode;
 
 pub(crate) fn enabled() -> bool {
     std::env::var("YIJIE_ENV").as_deref() == Ok("local")
-        && std::env::var("YIJIE_LOCAL_PROFILE").as_deref() == Ok("demo_fast")
+        && (std::env::var("YIJIE_LOCAL_PROFILE").as_deref() == Ok("demo_fast")
+            || crate::native_auth::personal::requested())
         && std::env::var("YIJIE_MARKET_CONNECTORS_ENABLED").as_deref() == Ok("true")
 }
 #[derive(Deserialize)]
@@ -453,6 +454,8 @@ async fn command(raw: Value, runtime: &ChatRuntime, name: &str) -> Result<Value,
             .authorization_manager()
             .map_err(|_| Error::ContextInvalid)?;
         let permission = action.permission();
+        runtime.require_personal_product_access(&["connector.read", permission]).await
+            .map_err(|_| Error::PermissionDenied)?;
         authorization
             .with_connector_context(context, &scope, permission, now()?, |_| ())
             .map_err(auth_error)?;

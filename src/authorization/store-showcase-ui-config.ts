@@ -1,3 +1,4 @@
+import { personalLoginEnabled } from "./personal-profile";
 import { isDemoFastLocalProfile } from "./local-profile";
 
 export function isStoreShowcaseUiEnabled(
@@ -7,7 +8,7 @@ export function isStoreShowcaseUiEnabled(
   return isDemoFastLocalProfile(environment, profile);
 }
 
-export const storeShowcaseUiEnabled = isStoreShowcaseUiEnabled(
+export const storeShowcaseUiEnabled = personalLoginEnabled || isStoreShowcaseUiEnabled(
   import.meta.env.VITE_YIJIE_ENV,
   import.meta.env.VITE_YIJIE_LOCAL_PROFILE,
 );

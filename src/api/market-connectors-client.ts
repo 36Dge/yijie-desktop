@@ -1,3 +1,4 @@
+import { personalLoginEnabled } from "../authorization/personal-profile";
 import { invoke } from "@tauri-apps/api/core";
 import schema from "../../contracts/market-connectors.schema.json";
 import catalog from "../../contracts/market-catalog.json";
@@ -17,7 +18,7 @@ const currentServices = new Set((import.meta.env.VITE_YIJIE_MARKET_LOCAL_ACCEPTA
   .map(entry => entry.serviceId));
 export const marketConnectorsEnabled =
   import.meta.env.VITE_YIJIE_ENV === "local" &&
-  import.meta.env.VITE_YIJIE_LOCAL_PROFILE === "demo_fast" &&
+  (import.meta.env.VITE_YIJIE_LOCAL_PROFILE === "demo_fast" || personalLoginEnabled) &&
   import.meta.env.VITE_YIJIE_MARKET_CONNECTORS_ENABLED === "true";
 
 export class ConnectorClientError extends Error {

@@ -48,6 +48,10 @@ fn inspect_daily_source_counts() {
     let mut counts = BTreeMap::new();
     for (name, query) in [
         ("projects", "SELECT count(*) FROM chat_projects WHERE owner_user_id=?1 AND tenant_id=?2"),
+        ("user_project_active", "SELECT count(*) FROM chat_projects WHERE owner_user_id=?1 AND tenant_id=?2 AND workspace_source='user_project' AND removed_at IS NULL"),
+        ("user_project_removed", "SELECT count(*) FROM chat_projects WHERE owner_user_id=?1 AND tenant_id=?2 AND workspace_source='user_project' AND removed_at IS NOT NULL"),
+        ("managed_chat_projects", "SELECT count(*) FROM chat_projects WHERE owner_user_id=?1 AND tenant_id=?2 AND workspace_source='managed_chat'"),
+        ("managed_schedule_projects", "SELECT count(*) FROM chat_projects WHERE owner_user_id=?1 AND tenant_id=?2 AND workspace_source='managed_schedule'"),
         ("sessions", "SELECT count(*) FROM chat_sessions WHERE owner_user_id=?1 AND tenant_id=?2"),
         ("messages", "SELECT count(*) FROM chat_messages m JOIN chat_sessions s ON s.id=m.session_id WHERE s.owner_user_id=?1 AND s.tenant_id=?2"),
         ("turns", "SELECT count(*) FROM chat_turns t JOIN chat_sessions s ON s.id=t.session_id WHERE s.owner_user_id=?1 AND s.tenant_id=?2"),
@@ -65,6 +69,8 @@ fn inspect_daily_source_counts() {
             .unwrap_or_else(|_| panic!("source schema unavailable for {name}"));
         counts.insert(name, count);
     }
+    assert_eq!(counts["projects"], counts["user_project_active"] + counts["user_project_removed"]
+        + counts["managed_chat_projects"] + counts["managed_schedule_projects"]);
     tx.rollback().unwrap();
     println!(
         "FEAT179_DAILY_COUNTS {}",

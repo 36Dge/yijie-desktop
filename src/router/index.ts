@@ -19,6 +19,7 @@ import { skillMarketplaceUiEnabled } from "../authorization/skill-marketplace-ui
 import { expertsUiEnabled } from "../authorization/experts-ui-config";
 import { storeShowcaseUiEnabled } from "../authorization/store-showcase-ui-config";
 import { workflowShowcaseUiEnabled } from "../authorization/workflow-showcase-ui-config";
+import { personalLoginEnabled } from "../authorization/personal-profile";
 import { marketConnectorsEnabled } from "../api/market-connectors-client";
 import type { KnownCapability } from "../domain/permissions";
 import { usePermissionStore } from "../stores/permission.store";
@@ -40,7 +41,9 @@ export interface AppPageLoaders {
 const APP_PAGE_LOADERS: AppPageLoaders = {
   scheduledTasks: async () => (await import("../pages/schedules/ScheduledTasksPage.vue")).default,
   chat: async () => (await import("../pages/chat/upcoming/ChatVersionsPage.vue")).default,
-  store: async () => (await import("../pages/store/StorePage.vue")).default,
+  store: async () => personalLoginEnabled
+    ? (await import("../pages/store/PersonalStorePage.vue")).default
+    : (await import("../pages/store/StorePage.vue")).default,
   workflows: async () => (await import("../pages/workflows/WorkflowPage.vue")).default,
   workflowEditor: async () => (await import("../pages/workflows/WorkflowEditorPage.vue")).default,
   plugins: async () => expertsUiEnabled

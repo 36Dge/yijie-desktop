@@ -46,6 +46,7 @@ async function openWorkspace(epoch: number) {
 }
 
 async function begin() {
+  if (phase.value === "waiting" || phase.value === "opening" || phase.value === "closing" || phase.value === "ready") return;
   const epoch = ++generation; freshlyVerified = false;
   phase.value = "waiting"; note.value = "请在系统浏览器中验证手机号。";
   try {
@@ -123,7 +124,7 @@ onBeforeUnmount(() => {
         <button type="button" @click="retryWorkspace()">重试打开工作空间</button>
       </template>
       <button v-if="phase === 'closing'" type="button" @click="logout">重试退出</button>
-      <button v-if="phase !== 'opening' && phase !== 'closing'" type="button" @click="begin">重新打开登录页</button>
+      <button v-if="phase === 'login' || phase === 'recover'" type="button" @click="begin">重新打开登录页</button>
       <button v-if="phase === 'waiting' || phase === 'opening'" type="button" @click="cancel">取消</button>
     </section>
   </main>

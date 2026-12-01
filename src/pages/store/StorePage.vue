@@ -21,6 +21,8 @@ import {
 } from "../../domain/store-dashboard";
 import "../../styles/store-dashboard.css";
 
+defineProps<{ example?: boolean }>();
+
 const {
   tab,
   shop,
@@ -113,8 +115,8 @@ function changeState(event: Event) {
 
 <template>
   <YjPage class="store-dashboard">
-    <YjPageHeader title="我的店铺">
-      <template #description>看清经营全貌，让每一步增长都有方向。</template>
+    <YjPageHeader :title="example ? '店铺经营示例' : '我的店铺'">
+      <template #description>{{ example ? "下列图表与报表使用示例店铺的数据。" : "看清经营全貌，让每一步增长都有方向。" }}</template>
       <template #actions>
         <button class="sd-button" @click="reportOpen = true">
           <YjIcon name="file" size="sm" />经营简报

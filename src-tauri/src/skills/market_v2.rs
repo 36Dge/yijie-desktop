@@ -20,10 +20,13 @@ pub(crate) fn failure(code: &str, retryable: bool) -> ErrorResponse {
 pub(super) async fn host(
     runtime: &SkillRuntime,
     chat: &ChatRuntime,
+    permission: &'static str,
 ) -> Result<std::sync::Arc<crate::chat::HostBridge>, ErrorResponse> {
     if !enabled() {
         return Err(failure("skill_market_unavailable", false));
     }
+    chat.require_personal_product_access(&["plugin.read", permission]).await
+        .map_err(|_| failure("permission_denied", false))?;
     runtime
         .host(chat)
         .await
@@ -35,7 +38,7 @@ pub async fn skills_list_v2(
     runtime: State<'_, SkillRuntime>,
     chat: State<'_, ChatRuntime>,
 ) -> Result<Catalog, ErrorResponse> {
-    let result = match host(&runtime, &chat).await {
+    let result = match host(&runtime, &chat, "plugin.read").await {
         Ok(host) => host.skill_market_catalog().await,
         Err(error) => Err(error),
     };
@@ -60,7 +63,7 @@ pub async fn skills_mutate_v2(
     request
         .validate()
         .map_err(|_| failure("invalid_request", false))?;
-    host(&runtime, &chat)
+    host(&runtime, &chat, "plugin.manage")
         .await?
         .skill_market_mutate(&request)
         .await
@@ -72,7 +75,7 @@ pub async fn skills_operation_v2(
     chat: State<'_, ChatRuntime>,
 ) -> Result<Operation, ErrorResponse> {
     validate_operation(&operation_id)?;
-    host(&runtime, &chat)
+    host(&runtime, &chat, "plugin.read")
         .await?
         .skill_market_operation(&operation_id, false)
         .await
@@ -84,7 +87,7 @@ pub async fn skills_cancel_v2(
     chat: State<'_, ChatRuntime>,
 ) -> Result<Operation, ErrorResponse> {
     validate_operation(&operation_id)?;
-    host(&runtime, &chat)
+    host(&runtime, &chat, "plugin.manage")
         .await?
         .skill_market_operation(&operation_id, true)
         .await
@@ -104,7 +107,7 @@ pub async fn skills_import_v2(
     chat: State<'_, ChatRuntime>,
 ) -> Result<Option<Operation>, ErrorResponse> {
     validate_operation(&operation_id)?;
-    let host = host(&runtime, &chat).await?;
+    let host = host(&runtime, &chat, "plugin.manage").await?;
     let Some(path) = super::import_dialog::pick_file().await else {
         return Ok(None);
     };

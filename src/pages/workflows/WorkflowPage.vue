@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personalLoginEnabled } from "../../authorization/personal-profile";
 import { computed, h, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from "vue";
 import { useMessage } from "naive-ui";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
@@ -95,7 +96,7 @@ onBeforeRouteLeave(() => {
   if (creating.value || createUncertain.value) { showCreate.value = true; return false; }
   return true;
 });
-const cards = computed(() => workflowCards(workflowLocalUiEnabled ? state.workflows.value.filter(row => !removedIds.value.has(row.workflow_id)) : [], MY_WORKFLOWS));
+const cards = computed(() => workflowCards(workflowLocalUiEnabled ? state.workflows.value.filter(row => !removedIds.value.has(row.workflow_id)) : [], personalLoginEnabled ? [] : MY_WORKFLOWS));
 // Keep the list and rail position in this route instance; refresh in place on return.
 let activated = false;
 onActivated(() => {
@@ -167,13 +168,15 @@ const sortOptions = [
           <span>{{ error.message }}</span>
           <button type="button" class="workflow-showcase-control yj-control" :disabled="loading" @click="state.refresh()">重新连接</button>
         </div>
+        <p v-if="personalLoginEnabled && !workflowLocalUiEnabled" role="status">个人工作流服务尚未连接。下方可浏览公开推荐方案。</p>
+        <p v-else-if="personalLoginEnabled && !loading && !error && !cards.length" role="status">还没有个人工作流。</p>
         <WorkflowCardRail :loading="workflowLocalUiEnabled && loading">
           <li v-for="card in cards" :key="card.workflow.id"><WorkflowSummaryCard :workflow="card.workflow" :to="card.to" :example="card.example" @example-action="showExampleNotice" @edit="editWorkflow(card.workflow.id)" @delete="requestDelete(card.workflow.id, $event)" /></li>
         </WorkflowCardRail>
         <button v-if="workflowLocalUiEnabled && nextCursor" type="button" class="workflow-showcase-control yj-control" :disabled="loading" @click="state.refresh(true)">加载更多工作流</button>
       </YjSection>
 
-      <YjSection :title="workflowLocalUiEnabled ? '推荐工作流 · 方案示意' : '推荐工作流'">
+      <YjSection :title="(workflowLocalUiEnabled || personalLoginEnabled) ? '推荐工作流 · 方案示意' : '推荐工作流'">
         <template #actions>
           <button type="button" class="workflow-page__view-all workflow-showcase-control yj-control"
             :aria-pressed="viewAllSelected" @click="viewAllSelected = !viewAllSelected">

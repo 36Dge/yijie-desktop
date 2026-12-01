@@ -557,6 +557,34 @@ pub(crate) async fn personal_schedule_refusals(
 }
 
 impl ChatRuntime {
+    pub(crate) async fn require_personal_product_access(
+        &self,
+        required: &[&str],
+    ) -> Result<(), ChatError> {
+        if !crate::native_auth::personal::requested() {
+            return Ok(());
+        }
+        let authority = self.schedule_authority.as_ref().ok_or(ChatError::ScopeDenied)?;
+        let workspace = authority.personal_current().await.map_err(|_| ChatError::ScopeDenied)?;
+        if !self.matches_personal(workspace) {
+            return Err(ChatError::ScopeDenied);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok().and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+            .ok_or(ChatError::ScopeDenied)?;
+        let projection = authority.chat_projection(&workspace.tenant_id.to_string(), now)
+            .await.map_err(|_| ChatError::ScopeDenied)?;
+        if projection.tenant_id != workspace.tenant_id
+            || !required.iter().all(|key| projection.capabilities.iter().any(|cap| cap.as_str() == *key))
+            || authority.personal_current().await.map_err(|_| ChatError::ScopeDenied)? != workspace
+        {
+            return Err(ChatError::ScopeDenied);
+        }
+        Ok(())
+    }
+
+
     pub(crate) async fn personal_turn_for_read(
         &self,
         context: Uuid,

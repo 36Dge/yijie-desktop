@@ -24,11 +24,13 @@ it("opens a fresh login in the browser and ignores a response after cancellation
   await flushPromises();
   expect(wrapper.get("h1").text()).toBe("登录易界");
   expect(invoke).toHaveBeenCalledWith("personal_login");
+  expect(wrapper.findAll("button").some(button => button.text() === "重新打开登录页")).toBe(false);
   const cancel = wrapper.findAll("button").find(button => button.text() === "取消");
   expect(cancel).toBeDefined();
   await cancel!.trigger("click");
   finish(); await flushPromises();
   expect(wrapper.get('[role="status"]').text()).toContain("已取消");
+  expect(wrapper.findAll("button").some(button => button.text() === "重新打开登录页")).toBe(true);
   expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_open_workspace");
   wrapper.unmount();
 });

@@ -4,6 +4,7 @@ import type { AppNavEntry } from "../../navigation/app-nav";
 import ChatSidebarTree from "../chat/ChatSidebarTree.vue";
 import YjLogo from "./YjLogo.vue";
 import YjCreditPopover from "./YjCreditPopover.vue";
+import { personalLoginEnabled } from "../../authorization/personal-profile";
 import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
 import YjNavItem from "./YjNavItem.vue";
 
@@ -85,7 +86,7 @@ function handleEntryClick(entry: AppNavEntry): void {
 
       <ul class="yj-sidebar__list yj-sidebar__list--bottom">
         <li v-for="entry in bottomEntries" :key="entry.key">
-          <YjCreditPopover v-if="entry.key === 'settings' && demoFastLocalProfileEnabled" :collapsed="collapsed" />
+          <YjCreditPopover v-if="entry.key === 'settings' && (demoFastLocalProfileEnabled || personalLoginEnabled)" :collapsed="collapsed" />
           <YjNavItem
             v-else-if="entry.kind === 'item'"
             :item="entry"

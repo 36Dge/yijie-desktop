@@ -290,7 +290,7 @@ pub(crate) async fn skills_confirm_import_v2(
     require_main(&webview)?;
     let file = state.with_dialog(&dialog_id, |dialog| dialog.selected_file(&selection_id))?;
     // Each selection keeps its operation identity and original bytes across retries.
-    host(&runtime, &chat)
+    host(&runtime, &chat, "plugin.manage")
         .await?
         .skill_market_import(&selection_id, &file.name, &file.digest, file.bytes.clone())
         .await

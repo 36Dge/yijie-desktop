@@ -58,7 +58,8 @@ def app_env(build=BUILD):
     if build == CANDIDATE:
         e["VITE_YIJIE_ACCOUNT_CANDIDATE"] = "true"
     e.update(VITE_YIJIE_ENV="local",VITE_YIJIE_LOGIN_PROFILE="phone_sms",VITE_YIJIE_CHAT_LOCAL_UI_ENABLED="true",
-             VITE_YIJIE_AUTHORITATIVE_PERMISSION_UI_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
+             VITE_YIJIE_AUTHORITATIVE_PERMISSION_UI_ENABLED="true",VITE_YIJIE_SKILL_MARKETPLACE_UI_ENABLED="true",
+             VITE_YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
              YIJIE_DESKTOP_AUTH_ENVIRONMENT="local-integration",YIJIE_DESKTOP_OIDC_ISSUER=infra.ISSUER,
              YIJIE_DESKTOP_OIDC_CLIENT_ID="yijie-personal-desktop",YIJIE_DESKTOP_API_ORIGIN="https://localhost:19443",
              YIJIE_DESKTOP_LOCAL_CA_PEM_PATH=str(infra.STATE/"ca.pem"),
@@ -71,6 +72,7 @@ def app_env(build=BUILD):
                  YIJIE_CHAT_MODELS_ENABLED="true",YIJIE_KIMI_K31_PRO_CANDIDATE="true")
     if resources:=expert_resources():
         e.update(VITE_YIJIE_EXPERTS_ENABLED="true",YIJIE_PERSONAL_EXPERTS_ENABLED="true",
+                 VITE_YIJIE_FEAT174_NATIVE_SKILLS="true",YIJIE_FEAT174_NATIVE_SKILLS="true",
                  YIJIE_MARKET_WORKER_MANIFEST=str(resources[1]))
     return e
 
@@ -221,6 +223,8 @@ def service(binary,args,e,*,cwd=None):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--account-candidate", action="store_true", help="Use the isolated FEAT-179 account build")
+    parser.add_argument("--verification-sms-limit", dest="verification_sms_limit", type=int, choices=[0,1], default=None,
+                        help="Optional maximum provider dispatch attempts for this whole account verification (ledger runs default to 0)")
     args=parser.add_mutually_exclusive_group()
     args.add_argument("--qualify-ledger",nargs=2,type=uuid.UUID,metavar=("RECEIVER_LOGIN","OPERATOR_PROOF"),help="Observe an isolated source-ledger transfer through the signed account client")
     args.add_argument("--renew-sms-budget", metavar="YYYY-MM", help="Allocate the configured cap for the named UTC month")
@@ -228,6 +232,8 @@ def main():
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
     os.umask(0o077)
+    if opts.verification_sms_limit is not None and (not opts.account_candidate or any((opts.prepare, opts.configure, opts.renew_sms_budget, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status))):
+        parser.error("--verification-sms-limit requires an account client launch")
     if opts.qualify_ledger:
         if not opts.account_candidate: parser.error("--qualify-ledger requires --account-candidate")
         opts.qualify=True
@@ -301,12 +307,16 @@ def run_locked(opts):
             raise infra.LocalError("账号验证时限必须在 1 至 3600 秒之间。")
         receipt_dir.mkdir(mode=0o700,parents=True)
         print("本轮联通验证标识 "+run_id,flush=True)
-    sms_action = "serve-open" if opts.account_candidate else "serve"
+    bounded_sms = opts.qualify_ledger or opts.verification_sms_limit is not None
+    if bounded_sms and not opts.qualify:
+        receipt_dir.mkdir(mode=0o700,parents=True)
+    sms_args = (["serve-ledger-rehearsal",run_id,str(opts.verification_sms_limit or 0)] if bounded_sms
+                else ["serve-open" if opts.account_candidate else "serve"])
     api_args=["serve"]
     if opts.qualify_ledger:
         api_args=["serve-ledger-rehearsal",run_id,*(str(x) for x in opts.qualify_ledger)]
         (receipt_dir/"native").mkdir(mode=0o700)
-    with service(api,api_args,infra.env(),cwd=API if opts.qualify_ledger else None) as api,service(adapter,[sms_action],infra.env()) as sms:
+    with service(api,api_args,infra.env(),cwd=API if opts.qualify_ledger else None) as api,service(adapter,sms_args,infra.env()) as sms:
         infra.wait_url("https://localhost:19443/ready")
         if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
         while True:
