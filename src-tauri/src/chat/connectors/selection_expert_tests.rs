@@ -136,6 +136,52 @@ fn expert_replay(profile: &str) {
 }
 
 #[test]
+fn personal_expert_freezes_the_admitted_task_and_original_send() {
+    let mut fixture = Fixture::new();
+    let req = request(true);
+    let op = id(&req.submission.operation_id).unwrap();
+    let digest = fixture.repo().expert_digest(&req).unwrap();
+    fixture
+        .repo()
+        .prepare_personal_intent(
+            op,
+            None,
+            None,
+            &blocks(&req.submission).unwrap(),
+            Uuid::now_v7(),
+            Some(&digest),
+        )
+        .unwrap();
+    let send = Uuid::now_v7();
+    let task = Uuid::now_v7();
+    let accepted=crate::native_auth::personal::Admission::from_response(serde_json::json!({
+        "state":"accepted","task_id":task,"send_id":send,"claim_deadline":chrono::Utc::now()+chrono::Duration::minutes(2)
+    })).unwrap();
+    let result = fixture
+        .repo()
+        .commit_expert_submission(
+            req.clone(),
+            1,
+            ExecutionAdmission::test(),
+            Some(resolved()),
+            Some(&accepted),
+        )
+        .unwrap();
+    assert_eq!(result.receipt.turn_operation_id, send.to_string());
+    assert_eq!(result.receipt.submission_operation_id, op.to_string());
+    let repeat = fixture
+        .repo()
+        .expert_submission_replay(&req)
+        .unwrap()
+        .unwrap();
+    assert_eq!(repeat.receipt, result.receipt);
+    let repo = fixture.repo();
+    assert_eq!(repo.personal_dispatch_id(send).unwrap(), send);
+    let bound:String=repo.connection.query_row("SELECT public_task_id FROM chat_public_task_bindings WHERE session_id=?1 AND state='bound'",[result.receipt.session_id],|r|r.get(0)).unwrap();
+    assert_eq!(bound, task.to_string());
+}
+
+#[test]
 fn feat158_explicit_ordinary_is_a_frozen_expert_family_snapshot() {
     let mut fixture = Fixture::new();
     let request = request(false);

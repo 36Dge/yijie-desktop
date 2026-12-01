@@ -2436,6 +2436,13 @@ impl ConversationApplication {
                     .database
                     .call(move |r| r.draft_dispatch_context(operation))
                     .await?;
+                let host_operation = if crate::native_auth::personal::requested() {
+                    self.database
+                        .call(move |r| r.personal_dispatch_id(operation))
+                        .await?
+                } else {
+                    operation
+                };
                 let result = if draft.is_some() {
                     host.require_draft_capability()
                         .await
@@ -2459,7 +2466,7 @@ impl ConversationApplication {
                     self.lifecycle.validate(epoch)?;
                     host.start_permission_turn(
                         dispatch.agent_session_id,
-                        dispatch.operation_id,
+                        host_operation,
                         &dispatch.content_blocks,
                         &trace,
                         mode,
@@ -2467,13 +2474,6 @@ impl ConversationApplication {
                     .await
                 } else {
                     self.lifecycle.validate(epoch)?;
-                    let host_operation = if crate::native_auth::personal::requested() {
-                        self.database
-                            .call(move |repo| repo.personal_dispatch_id(operation))
-                            .await?
-                    } else {
-                        operation
-                    };
                     host.start_turn_v2(
                         dispatch.agent_session_id,
                         host_operation,

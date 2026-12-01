@@ -9,10 +9,17 @@ pub(crate) mod store;
 mod store_tests;
 
 pub(crate) fn enabled() -> bool {
+    personal_enabled()
+        || super::models::enabled()
+            && super::connectors::enabled()
+            && super::runtime_permissions::enabled()
+            && std::env::var("YIJIE_EXPERTS_ENABLED").as_deref() == Ok("true")
+}
+
+pub(crate) fn personal_enabled() -> bool {
     super::models::enabled()
-        && super::connectors::enabled()
-        && super::runtime_permissions::enabled()
-        && std::env::var("YIJIE_EXPERTS_ENABLED").as_deref() == Ok("true")
+        && crate::native_auth::personal::requested()
+        && std::env::var("YIJIE_PERSONAL_EXPERTS_ENABLED").as_deref() == Ok("true")
 }
 
 pub(crate) fn control_error(

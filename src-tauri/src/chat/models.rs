@@ -58,7 +58,9 @@ pub fn enabled() -> bool {
         return false;
     }
     std::env::var("YIJIE_ENV").as_deref() == Ok("local")
-        && std::env::var("YIJIE_LOCAL_PROFILE").as_deref() == Ok("demo_fast")
+        && (std::env::var("YIJIE_LOCAL_PROFILE").as_deref() == Ok("demo_fast")
+            || crate::native_auth::personal::requested()
+                && std::env::var_os("YIJIE_LOCAL_PROFILE").is_none())
         && std::env::var("YIJIE_CHAT_MODELS_ENABLED").as_deref() == Ok("true")
 }
 pub fn profile_id(p: impl Into<wire::ProfileId>) -> &'static str {
@@ -507,24 +509,15 @@ impl ChatRepository {
     }
 }
 
-// Called inside the same transaction that creates the outbox and plan/draft receipt.
-pub(super) fn freeze_conversation(
+pub(super) fn validate_conversation_model(
     db: &Connection,
-    session: Uuid,
-    turn: Uuid,
-    create: Option<Uuid>,
+    session: Option<Uuid>,
     intent: &ModelIntent,
 ) -> Result<(), ChatError> {
     if !table(db)? {
         return Err(ChatError::OrchestrationUnavailable);
     }
-    if let Some(create) = create {
-        if intent.expected_revision != 0 {
-            return Err(ChatError::ConversationConflict);
-        }
-        db.execute("INSERT INTO chat_model_selections(session_id,profile_id,revision,state) VALUES(?1,?2,1,'ready')",params![session.to_string(),profile_id(intent.profile_id)]).map_err(db_error)?;
-        freeze(db, create, session, intent)?;
-    } else {
+    if let Some(session) = session {
         let state: Option<(String, i64, String)> = db
             .query_row(
                 "SELECT profile_id,revision,state FROM chat_model_selections WHERE session_id=?1",
@@ -542,6 +535,24 @@ pub(super) fn freeze_conversation(
                 && intent.expected_revision == 0 => {}
             _ => return Err(ChatError::ConversationConflict),
         }
+    } else if intent.expected_revision != 0 {
+        return Err(ChatError::ConversationConflict);
+    }
+    Ok(())
+}
+
+// Called inside the same transaction that creates the outbox and plan/draft receipt.
+pub(super) fn freeze_conversation(
+    db: &Connection,
+    session: Uuid,
+    turn: Uuid,
+    create: Option<Uuid>,
+    intent: &ModelIntent,
+) -> Result<(), ChatError> {
+    validate_conversation_model(db, create.is_none().then_some(session), intent)?;
+    if let Some(create) = create {
+        db.execute("INSERT INTO chat_model_selections(session_id,profile_id,revision,state) VALUES(?1,?2,1,'ready')",params![session.to_string(),profile_id(intent.profile_id)]).map_err(db_error)?;
+        freeze(db, create, session, intent)?;
     }
     freeze(db, turn, session, intent)
 }

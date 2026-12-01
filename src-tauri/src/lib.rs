@@ -359,7 +359,14 @@ pub fn run() {
                     return Err(Box::new(error) as Box<dyn std::error::Error>);
                 }
             };
-            let app_data_directory=skills::acceptance_app_data(app_data_directory).map_err(|error|std::io::Error::other(error.code()))?;
+            let app_data_directory = skills::acceptance_app_data(app_data_directory)
+                .map_err(|error| std::io::Error::other(error.code()))?;
+            if account {
+                #[cfg(target_os = "macos")]
+                chat::exit_owner::install_system_quit(app.handle())?;
+                personal_account::start_qualification_deadline(app.handle())?;
+                return Ok(());
+            }
             let skill_runtime = if local_profile.is_demo_fast() {
                 let experts_enabled = chat::experts::enabled();
                 match app
@@ -391,12 +398,6 @@ pub fn run() {
             };
             let skill_roots = skill_runtime.roots();
             app.manage(skill_runtime);
-            if account {
-                #[cfg(target_os = "macos")]
-                chat::exit_owner::install_system_quit(app.handle())?;
-                personal_account::start_qualification_deadline(app.handle())?;
-                return Ok(());
-            }
             app.manage(ChatRuntime::from_environment(
                 app_data_directory,
                 chat_secure_storage.clone(),
@@ -477,6 +478,8 @@ pub fn run() {
         personal_account::personal_open_workspace,
         personal_account::personal_qualification_enabled,
         personal_account::personal_qualify_binding,
+        chat::personal_sends::personal_schedule_refusals,
+        chat::personal_sends::personal_take_expert_refusal,
         personal_account::personal_read_balance,
         chat::personal_sends::personal_submit_turn,
         personal_account::personal_logout,

@@ -505,6 +505,7 @@ impl ChatRuntime {
         base: &std::path::Path,
         ws: crate::native_auth::personal::Workspace,
         auth: NativeAuthRuntime,
+        skill_roots: Option<crate::skills::SkillRoots>,
     ) -> Result<Self, ChatError> {
         let scope = database::ChatScope::new(ws.user_id.to_string(), ws.tenant_id.to_string())?;
         let account_root = personal_sends::account_directory(base, ws)?;
@@ -514,7 +515,12 @@ impl ChatRuntime {
         let sidecar = if std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() == Ok("true") {
             None
         } else {
-            match SidecarSupervisor::for_personal(&account_root) {
+            match SidecarSupervisor::for_personal(
+                &account_root,
+                &scope,
+                skill_roots,
+                authorization.clone(),
+            ) {
                 Ok(supervisor) => Some(Arc::new(supervisor)),
                 Err(error) => {
                     models::report_candidate_startup_error("personal_host", error);
@@ -524,7 +530,11 @@ impl ChatRuntime {
         };
         Ok(Self {
             mode: RuntimeMode::Local(LocalChatConfig {
-                schedule_selection: schedules::candidate::Selection::Disabled,
+                schedule_selection: if sidecar.is_some() {
+                    schedules::candidate::Selection::Personal
+                } else {
+                    schedules::candidate::Selection::Disabled
+                },
                 chat_directory: directory,
                 demo_fast_secret_directory: None,
                 scope,
@@ -551,6 +561,15 @@ impl ChatRuntime {
     }
     pub(crate) fn matches_personal(&self, ws: crate::native_auth::personal::Workspace) -> bool {
         matches!(&self.mode,RuntimeMode::Local(c) if c.scope.owner_uuid().ok()==Some(ws.user_id) && c.scope.tenant_uuid().ok()==Some(ws.tenant_id))
+    }
+    pub(crate) async fn start_personal_sidecar(
+        &self,
+        ws: crate::native_auth::personal::Workspace,
+    ) -> Result<(), ChatError> {
+        if !crate::native_auth::personal::requested() || !self.matches_personal(ws) {
+            return Err(ChatError::ScopeDenied);
+        }
+        self.start_sidecar().await.map(|_| ())
     }
     pub(crate) async fn verify_personal_storage(
         &self,
@@ -1099,7 +1118,7 @@ impl ChatRuntime {
                         eprintln!("Local market acceptance startup code={}",error.code());
                     }
                 })?;
-                let (connection, market_control) = if connectors::enabled() {
+                let (connection, market_control) = if supervisor.has_market_control() {
                     let (connection, control) = supervisor.market_connection().await?;
                     (connection, Some(control))
                 } else {

@@ -79,6 +79,114 @@ fn count(r: &ChatRepository, table: &str) -> i64 {
         .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
         .unwrap()
 }
+
+#[test]
+fn personal_schedule_commits_the_server_task_and_reuses_the_same_turn() {
+    let root = Temp::new();
+    let n = now().unwrap();
+    let mut repo = open(&root.0, ScheduleStorageMode::LocalPreparation);
+    let (plan, _, grant) = confirmed(&mut repo, TargetMode::NewChatEachRun, None, n, 1);
+    let request = Uuid::now_v7();
+    let key = request.to_string();
+    let target = repo.prepare_target(&plan, &key).unwrap();
+    let project = Uuid::parse_str(&target.project).unwrap();
+    let blocks = [DraftContentBlock::Text(plan.definition.content.clone())];
+    let variant = Trigger::Manual
+        .hash(&grant.grant_id, plan.revision, &key)
+        .unwrap();
+    repo.prepare_schedule_intent(
+        request,
+        None,
+        Some(project),
+        &blocks,
+        Uuid::now_v7(),
+        &variant,
+    )
+    .unwrap();
+    assert_eq!(count(&repo, "chat_turns"), 0);
+    let send = Uuid::now_v7();
+    let task = Uuid::now_v7();
+    let accepted=crate::native_auth::personal::Admission::from_response(serde_json::json!({
+        "state":"accepted","task_id":task,"send_id":send,"claim_deadline":chrono::Utc::now()+chrono::Duration::minutes(2)
+    })).unwrap();
+    let a = ScheduleAuthority::local(n).unwrap();
+    let run = repo
+        .commit_trigger_preparation(
+            &a,
+            &grant.grant_id,
+            plan.revision,
+            &key,
+            &target,
+            &Trigger::Manual,
+            n,
+            Some(&accepted),
+        )
+        .unwrap();
+    assert_eq!(run.operation_id, send.to_string());
+    let (chat, _, _, local_turn) = binding(&repo, &run);
+    assert_eq!(
+        repo.personal_turn_send(
+            Uuid::parse_str(&chat).unwrap(),
+            Uuid::parse_str(&local_turn).unwrap()
+        )
+        .unwrap(),
+        send
+    );
+    let bound:String=repo.connection.query_row("SELECT public_task_id FROM chat_public_task_bindings WHERE session_id=?1 AND state='bound'",[chat],|r|r.get(0)).unwrap();
+    assert_eq!(bound, task.to_string());
+    let replay = repo
+        .prepare_manual_local(&a, &grant.grant_id, plan.revision, &key, n)
+        .unwrap();
+    assert_eq!(replay.run_id, run.run_id);
+    assert_eq!(count(&repo, "chat_turns"), 1);
+}
+#[test]
+fn personal_schedule_credit_refusals_keep_history_without_enqueuing_a_turn() {
+    let root = Temp::new();
+    let mut repo = open(&root.0, ScheduleStorageMode::LocalPreparation);
+    let (plan, _, _) = confirmed(
+        &mut repo,
+        TargetMode::NewChatEachRun,
+        None,
+        now().unwrap(),
+        2,
+    );
+    let plan_id = Uuid::parse_str(&plan.plan_id).unwrap();
+    let request = Uuid::now_v7();
+    for (revision, balance) in [(1, 0), (2, -25)] {
+        repo.clear_schedule_refusal(request).unwrap();
+        let decision =
+            crate::native_auth::NativeAuthError::InsufficientCredits { balance, revision };
+        assert!(matches!(
+            repo.record_schedule_admission(request, &plan.plan_id, Err(decision)),
+            Err(crate::chat::error::ChatError::OrchestrationUnavailable)
+        ));
+        let rows = repo
+            .schedule_credit_refusals(Some(request), Some(plan_id))
+            .unwrap();
+        let rows = serde_json::to_value(rows).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["balance_hundredths"], balance);
+        assert_eq!(count(&repo, "chat_turns"), 0);
+        assert_eq!(count(&repo, "chat_outbox"), 0);
+    }
+    repo.clear_schedule_refusal(request).unwrap();
+    assert!(repo
+        .schedule_credit_refusals(Some(request), None)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        repo.schedule_credit_refusals(None, Some(plan_id))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(repo
+        .schedule_credit_refusals(None, Some(Uuid::now_v7()))
+        .unwrap()
+        .is_empty());
+}
+
 fn binding(r: &ChatRepository, run: &RunView) -> (String, String, Option<String>, String) {
     r.connection.query_row("SELECT conversation_id,project_id,create_operation_id,local_turn_id FROM chat_scheduled_run_bindings WHERE run_id=?1",[&run.run_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap()
 }

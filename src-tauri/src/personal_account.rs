@@ -51,15 +51,51 @@ pub(crate) async fn personal_open_workspace(
             return Err(NativeAuthError::InvalidTenant.into());
         }
     } else {
-        let chat = ChatRuntime::from_personal(&folder, ws, auth.inner().clone())
+        let account_dir = crate::chat::personal_sends::account_directory(&folder, ws)
+            .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
+        let skills = if crate::chat::experts::personal_enabled()
+            && !personal_qualification_enabled(app.clone())
+        {
+            match app
+                .path()
+                .resource_dir()
+                .ok()
+                .and_then(|p| crate::skills::resolve_expert_skill_roots(&p, &account_dir).ok())
+            {
+                Some(roots) => crate::skills::SkillRuntime::from_expert_roots(roots),
+                None => crate::skills::SkillRuntime::unavailable(),
+            }
+        } else {
+            crate::skills::SkillRuntime::disabled()
+        };
+        app.manage(skills);
+        let roots = app.state::<crate::skills::SkillRuntime>().roots();
+        let chat = ChatRuntime::from_personal(&folder, ws, auth.inner().clone(), roots)
             .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
         if app.manage(chat) {
             let lifecycle = app.state::<ChatRuntime>().lifecycle.clone();
             app.run_on_main_thread(move || crate::chat::platform_lifecycle::install(lifecycle))
                 .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+            if !personal_qualification_enabled(app.clone()) {
+                // Open only this authenticated account's Host. A failed start
+                // still permits history and the existing user-initiated retry.
+                let runtime = app.state::<ChatRuntime>();
+                if let Err(error) = runtime.start_personal_sidecar(ws).await {
+                    eprintln!("Account Host startup unavailable: {}", error.code());
+                } else if let Err(error) = app
+                    .state::<ChatIpcRuntime>()
+                    .start_scheduled_background(app.clone(), &runtime)
+                    .await
+                {
+                    eprintln!("Account schedule startup unavailable: {}", error.code());
+                }
+            }
         } else if !app.state::<ChatRuntime>().matches_personal(ws) {
             return Err(NativeAuthError::InvalidTenant.into());
         }
+    }
+    if auth.personal_current().await? != ws {
+        return Err(NativeAuthError::SignedOut.into());
     }
     Ok(ws)
 }

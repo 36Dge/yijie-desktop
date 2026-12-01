@@ -351,7 +351,7 @@ impl SidecarConfig {
             // The Native runtime selected and validated this dedicated bundle
             // slot. Host independently checks its fixed source manifest pin;
             // no ambient path or caller-supplied hash becomes authority.
-            if demo_fast
+            if (demo_fast || super::experts::personal_enabled())
                 && super::experts::enabled()
                 && roots
                     .bundle_root
@@ -772,7 +772,12 @@ impl SidecarSupervisor {
         Self::new_supervisor(config, demo_fast, skill_roots)
     }
 
-    pub(super) fn for_personal(root: &Path) -> Result<Self, ChatError> {
+    pub(super) fn for_personal(
+        root: &Path,
+        scope: &super::database::ChatScope,
+        roots: Option<SkillRoots>,
+        authority: super::authorization::ChatAuthorizationManager,
+    ) -> Result<Self, ChatError> {
         let host_home = root.join("host");
         let runtime_home = root.join("runtime");
         super::schedules::candidate::private_directory(&host_home)?;
@@ -783,6 +788,12 @@ impl SidecarSupervisor {
         }
         let key = optional_absolute_regular_file("YIJIE_PERSONAL_MODEL_KEY_FILE")?
             .ok_or(ChatError::InvalidConfiguration)?;
+        let model_selection = super::models::enabled();
+        let kimi_key = if model_selection {
+            optional_owner_only_provider_key_file("YIJIE_PERSONAL_KIMI_KEY_FILE")?
+        } else {
+            None
+        };
         let config = SidecarConfig {
             binary,
             host_home,
@@ -802,12 +813,21 @@ impl SidecarSupervisor {
             feat136_command_tool_items_enabled: false,
             feat137_command_approval_enabled: false,
             minimax_api_key_file: Some(key),
-            chat_models_enabled: false,
-            kimi_api_key_file: None,
+            chat_models_enabled: model_selection,
+            kimi_api_key_file: kimi_key,
             kimi_k31_execution_paused: false,
             kimi_k31_allow_managed_predecessor: false,
         };
-        Self::new_supervisor(Some(config), false, None)
+        let enable_experts = roots.is_some() && super::experts::personal_enabled();
+        let mut supervisor = Self::new_supervisor(Some(config), false, roots)?;
+        if enable_experts {
+            supervisor.market_authority = Some(authority);
+        }
+        let chat = root.join("chat");
+        super::schedules::candidate::private_directory(&chat)?;
+        let launch = super::schedules::candidate::Launch::prepare(&chat, scope)?;
+        supervisor.scheduled_candidate = Some((launch, false));
+        Ok(supervisor)
     }
 
     fn new_supervisor(
@@ -882,6 +902,10 @@ impl SidecarSupervisor {
                 .config
                 .as_ref()
                 .is_some_and(|config| !config.minimax_provider_enabled)
+    }
+
+    pub(super) fn has_market_control(&self) -> bool {
+        self.market_authority.is_some()
     }
 
     pub(crate) fn with_scheduled_tasks(

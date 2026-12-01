@@ -130,6 +130,7 @@ pub(crate) async fn run_collector(
         return;
     }
     let mut seeded_epoch = None;
+    let mut next_account_refresh = tokio::time::Instant::now();
     loop {
         if *stop.borrow()
             || matches!(
@@ -140,6 +141,12 @@ pub(crate) async fn run_collector(
             return;
         }
         let epoch = lifecycle.epoch();
+        if crate::native_auth::personal::requested()
+            && tokio::time::Instant::now() >= next_account_refresh
+        {
+            let _ = auth.refresh_personal_schedule().await;
+            next_account_refresh = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        }
         if matches!(
             lifecycle.phase(),
             Phase::Recovering | Phase::ReadyForObservation

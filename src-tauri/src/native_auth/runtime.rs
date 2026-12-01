@@ -400,6 +400,11 @@ impl NativeAuthRuntime {
         crate::chat::schedules::ScheduleAuthority,
         crate::chat::schedules::execution_generated::ExecutionErrorCode,
     > {
+        if personal::requested() {
+            return personal::schedule_grant(now).map_err(|_| {
+                crate::chat::schedules::execution_generated::ExecutionErrorCode::ScopeDenied
+            });
+        }
         if !matches!(self.mode, RuntimeMode::DemoFast) {
             return Err(
                 crate::chat::schedules::execution_generated::ExecutionErrorCode::ScopeDenied,

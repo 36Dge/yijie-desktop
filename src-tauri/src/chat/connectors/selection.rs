@@ -192,7 +192,12 @@ impl ChatRepository {
         }
         let digest = self.expert_digest(&payload)?;
         replay(&self.connection, &self.scope, &payload.submission, &digest)?
-            .map(|receipt| self.expert_native_receipt(receipt, &payload))
+            .map(|receipt| {
+                if crate::native_auth::personal::requested() {
+                    self.personal_dispatch_id(id(&receipt.turn_operation_id)?)?;
+                }
+                self.expert_native_receipt(receipt, &payload)
+            })
             .transpose()
     }
 
@@ -222,12 +227,23 @@ impl ChatRepository {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn expert_submission_admitted(
+        &mut self,
+        request: expert_wire::NativeSubmitPayload,
+        revision: u64,
+        admission: ExecutionAdmission,
+        resolved: Option<expert_store::ResolvedExpert>,
+    ) -> Result<expert_wire::NativeSubmissionResult, ChatError> {
+        self.commit_expert_submission(request, revision, admission, resolved, None)
+    }
+    fn commit_expert_submission(
         &mut self,
         mut request: expert_wire::NativeSubmitPayload,
         revision: u64,
         admission: ExecutionAdmission,
         resolved: Option<expert_store::ResolvedExpert>,
+        account: Option<&crate::native_auth::personal::Admission>,
     ) -> Result<expert_wire::NativeSubmissionResult, ChatError> {
         request.validate().map_err(invalid)?;
         request.submission = normalize(&request.submission)?;
@@ -236,6 +252,7 @@ impl ChatRepository {
             revision,
             admission,
             Some((&request, resolved.as_ref())),
+            account,
         )?;
         self.expert_native_receipt(receipt, &request)
     }
@@ -297,7 +314,7 @@ impl ChatRepository {
         authorization_revision: u64,
         admission: ExecutionAdmission,
     ) -> Result<wire::SubmissionReceipt, ChatError> {
-        self.freeze_submission(payload, authorization_revision, admission, None)
+        self.freeze_submission(payload, authorization_revision, admission, None, None)
     }
 
     fn freeze_submission(
@@ -309,7 +326,13 @@ impl ChatRepository {
             &expert_wire::NativeSubmitPayload,
             Option<&expert_store::ResolvedExpert>,
         )>,
+        account: Option<&crate::native_auth::personal::Admission>,
     ) -> Result<wire::SubmissionReceipt, ChatError> {
+        if crate::native_auth::personal::requested()
+            && !account.is_some_and(|send| send.may_start())
+        {
+            return Err(ChatError::ScopeDenied);
+        }
         if !table(&self.connection)? {
             return Err(ChatError::OrchestrationUnavailable);
         }
@@ -412,16 +435,18 @@ impl ChatRepository {
         };
         let (session, local_turn, turn_operation, create_operation) = if let Some(session) = session
         {
-            let turn = Self::enqueue_turn_in_transaction(&tx, context, session, &blocks, op)?;
-            (session, turn, op, None)
+            let turn_op = account.map_or(op, |send| send.send_id);
+            let turn = Self::enqueue_turn_in_transaction(&tx, context, session, &blocks, turn_op)?;
+            (session, turn, turn_op, None)
         } else {
-            let pending = Self::create_session_and_enqueue_in_transaction(
+            let pending = Self::create_with_turn_operation(
                 &tx,
                 context,
                 project.ok_or(ChatError::InvalidInput)?,
                 &blocks,
                 op,
                 authorization_revision,
+                account.map(|send| send.send_id),
             )?;
             (
                 pending.session_id,
@@ -430,6 +455,19 @@ impl ChatRepository {
                 Some(pending.create_operation_id),
             )
         };
+        if let Some(send) = account {
+            crate::chat::personal_sends::bind_admitted_turn(
+                &tx,
+                crate::chat::personal_sends::PersonalTurnBinding {
+                    operation: op,
+                    session,
+                    turn: local_turn,
+                    turn_operation,
+                    create_operation,
+                },
+                send,
+            )?;
+        }
         models::freeze_conversation(
             &tx,
             session,
@@ -586,6 +624,7 @@ pub(crate) async fn chat_expert_submit_v1(
 ) -> Result<expert_wire::NativeSubmitResponse, expert_wire::Error> {
     use crate::chat::{authorization::AuthorizationFailure, RuntimeMode};
     use expert_wire::ErrorCode as Code;
+    use tauri::Manager;
     let auth_error = |error| match error {
         AuthorizationFailure::ContextInvalid => Code::ContextInvalid,
         AuthorizationFailure::CapabilityDenied => Code::PermissionDenied,
@@ -608,6 +647,9 @@ pub(crate) async fn chat_expert_submit_v1(
         let context = id(&request.context_id).map_err(|_| Code::ContextInvalid)?;
         let create = request.payload.submission.session_id.is_none();
         let selected = !request.payload.submission.selection.is_empty();
+        if crate::native_auth::personal::requested() && selected {
+            return Err(Code::UnsupportedCapability);
+        }
         let mut required = vec!["task.read", "task.create"];
         if create {
             required.push("workspace.use");
@@ -710,6 +752,73 @@ pub(crate) async fn chat_expert_submit_v1(
         .map_err(|_| Code::SelectionStale)?;
         let admission = ExecutionAdmission::from_host(&host, &authority, provider)
             .map_err(|_| Code::QualificationRequired)?;
+        let account = if crate::native_auth::personal::requested() {
+            let auth = app.state::<crate::native_auth::NativeAuthRuntime>();
+            let ws = auth
+                .personal_current()
+                .await
+                .map_err(|_| Code::PermissionDenied)?;
+            if !chat_runtime.matches_personal(ws) {
+                return Err(Code::PermissionDenied);
+            }
+            let instance =
+                crate::native_auth::personal::host_instance().ok_or(Code::QualificationRequired)?;
+            let payload = request.payload.clone();
+            let checked_scope = scope.clone();
+            let checked_expert = resolved.clone();
+            let op = id(&payload.submission.operation_id).map_err(|_| Code::InvalidRequest)?;
+            let intent = database
+                .call(move |repo| {
+                    expert_store::admit_submission(
+                        &repo.connection,
+                        &checked_scope,
+                        &payload,
+                        checked_expert.as_ref(),
+                    )
+                    .map_err(expert_storage_error)?;
+                    let session = payload
+                        .submission
+                        .session_id
+                        .as_deref()
+                        .map(id)
+                        .transpose()?;
+                    let project = payload
+                        .submission
+                        .project_id
+                        .as_deref()
+                        .map(id)
+                        .transpose()?;
+                    let variant = repo.expert_digest(&payload)?;
+                    repo.prepare_personal_intent(
+                        op,
+                        session,
+                        project,
+                        &blocks(&payload.submission)?,
+                        instance,
+                        Some(&variant),
+                    )
+                })
+                .await
+                .map_err(expert_submission_error)?;
+            match intent.admit(&auth, ws, op).await {
+                Ok(receipt) if receipt.may_start() => Some(receipt),
+                Err(crate::native_auth::NativeAuthError::InsufficientCredits {
+                    balance,
+                    revision,
+                }) => {
+                    crate::chat::personal_sends::remember_expert_refusal(
+                        ws,
+                        id(&request.request_id).map_err(|_| Code::InvalidRequest)?,
+                        balance,
+                        revision,
+                    );
+                    return Err(Code::PermissionDenied);
+                }
+                _ => return Err(Code::OutcomeUnknown),
+            }
+        } else {
+            None
+        };
         let wake_authority = authority.clone();
         let data = database
             .call(move |repo| {
@@ -728,11 +837,12 @@ pub(crate) async fn chat_expert_submit_v1(
                             )?;
                             let revision = u64::try_from(current.authorization_revision)
                                 .map_err(|_| Code::ContextInvalid)?;
-                            repo.expert_submission_admitted(
+                            repo.commit_expert_submission(
                                 request.payload,
                                 revision,
                                 admission,
                                 resolved,
+                                account.as_ref(),
                             )
                             .map_err(expert_submission_error)
                         },

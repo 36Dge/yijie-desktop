@@ -191,6 +191,28 @@ impl ChatRepository {
             timestamp,
         )?;
         let target = self.prepare_target(&p, request)?;
+        let account_admission = if crate::native_auth::personal::requested() {
+            let op = Uuid::parse_str(request).map_err(|_| Error::InvalidInput)?;
+            let session = target
+                .conversation
+                .as_deref()
+                .map(Uuid::parse_str)
+                .transpose()
+                .map_err(|_| Error::TargetUnavailable)?;
+            let project = if session.is_none() {
+                Some(Uuid::parse_str(&target.project).map_err(|_| Error::TargetUnavailable)?)
+            } else {
+                None
+            };
+            let blocks = [DraftContentBlock::Text(p.definition.content.clone())];
+            let binding = trigger.hash(grant_id, revision, request)?;
+            Some(
+                self.admit_personal_schedule(&p.plan_id, op, session, project, &blocks, &binding)
+                    .map_err(chat_error)?,
+            )
+        } else {
+            None
+        };
         self.commit_trigger_preparation(
             a,
             grant_id,
@@ -199,6 +221,7 @@ impl ChatRepository {
             &target,
             trigger,
             timestamp.max(now()?),
+            account_admission.as_ref(),
         )
     }
     #[cfg(test)]
@@ -219,6 +242,7 @@ impl ChatRepository {
             target,
             &Trigger::Manual,
             timestamp,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -231,8 +255,19 @@ impl ChatRepository {
         target: &Target,
         trigger: &Trigger,
         timestamp: i64,
+        account_admission: Option<&crate::native_auth::personal::Admission>,
     ) -> Result<RunView, Error> {
         self.preparation_storage()?;
+        if crate::native_auth::personal::requested() {
+            if !account_admission.is_some_and(|value| value.may_start()) {
+                return Err(Error::ExecutionNotReady);
+            }
+            self.schedule_dispatch_authority
+                .as_ref()
+                .ok_or(Error::ScopeDenied)?
+                .schedule_authority(timestamp)?
+                .require(&self.scope, ScheduleCapability::ScheduleRun, timestamp)?;
+        }
         let deadline = self.schedule_ui_deadline;
         let scope = self.scope.clone();
         let tx = self
@@ -294,7 +329,15 @@ impl ChatRepository {
             }
         }
         let run = reserve_trigger(
-            &tx, &scope, a, grant_id, revision, request, trigger, timestamp,
+            &tx,
+            &scope,
+            a,
+            grant_id,
+            revision,
+            request,
+            trigger,
+            timestamp,
+            account_admission.map(|send| send.send_id),
         )?;
         let operation = Uuid::parse_str(&run.operation_id).map_err(|_| Error::FormatUnsupported)?;
         let blocks = [DraftContentBlock::Text(p.definition.content.clone())];
@@ -336,6 +379,21 @@ impl ChatRepository {
                 Some(create.to_string()),
             )
         };
+        if let Some(admission) = account_admission {
+            let binding = crate::chat::personal_sends::PersonalTurnBinding {
+                operation: Uuid::parse_str(request).map_err(|_| Error::InvalidInput)?,
+                session: Uuid::parse_str(&chat).map_err(|_| Error::FormatUnsupported)?,
+                turn: Uuid::parse_str(&turn).map_err(|_| Error::FormatUnsupported)?,
+                turn_operation: operation,
+                create_operation: create
+                    .as_deref()
+                    .map(Uuid::parse_str)
+                    .transpose()
+                    .map_err(|_| Error::FormatUnsupported)?,
+            };
+            crate::chat::personal_sends::bind_admitted_turn(&tx, binding, admission)
+                .map_err(chat_error)?;
+        }
         if let Some(profile) = p.definition.model_profile.or_else(|| {
             crate::chat::models::v2_enabled().then_some(PlanDefinitionModelProfile::MinimaxM3HighV1)
         }) {

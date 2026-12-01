@@ -310,15 +310,20 @@ impl DatabaseWorker {
         worker
             .call(move |r| {
                 let now = super::schedules::dispatch::timestamp()?;
-                authority
+                let schedule_read = authority
                     .schedule_authority(now)
                     .map_err(|_| ChatError::ScopeDenied)?
                     .require(
                         &r.scope,
                         super::schedules::execution_generated::ScheduleCapability::ScheduleRead,
                         now,
-                    )
-                    .map_err(|_| ChatError::ScopeDenied)?;
+                    );
+                if schedule_read.is_err() && crate::native_auth::personal::requested() {
+                    // A signed-in workspace can still use ordinary chat without
+                    // scheduling privileges. No schedule authority is installed.
+                    return Ok(());
+                }
+                schedule_read.map_err(|_| ChatError::ScopeDenied)?;
                 // Startup must not revive unrelated foreground outbox work.
                 r.schedule_background_only = true;
                 // Manual actions retain volatile permits; automatic runs require durable consent.
@@ -326,8 +331,10 @@ impl DatabaseWorker {
                 r.manual_runtime.enabled = true;
                 r.manual_runtime.lifecycle = Some(lifecycle.clone());
                 r.schedule_trigger_lifecycle = Some(lifecycle.clone());
-                r.schedule_draft_dispatch_authority = Some(authority);
-                r.draft_runtime.lifecycle = Some(lifecycle);
+                if !crate::native_auth::personal::requested() {
+                    r.schedule_draft_dispatch_authority = Some(authority);
+                    r.draft_runtime.lifecycle = Some(lifecycle);
+                }
                 Ok(())
             })
             .await?;

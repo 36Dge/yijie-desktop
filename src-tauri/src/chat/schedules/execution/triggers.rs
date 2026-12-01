@@ -781,6 +781,7 @@ impl ChatRepository {
         } else {
             remote_reason
         };
+        let mut credit_refused = false;
         let failure = if let Some(reason) = reason {
             Some(reason)
         } else if let Some(gid) = &c.grant {
@@ -823,7 +824,13 @@ impl ChatRepository {
                     Some("missed_late")
                 }
                 Err(Error::RevisionConflict | Error::RequestConflict) => return Ok(false),
-                Err(_) => Some("resource_unavailable"),
+                Err(_) => {
+                    if crate::native_auth::personal::requested() {
+                        let op = Uuid::parse_str(&request).map_err(|_| E::InvalidInput)?;
+                        credit_refused = !self.schedule_credit_refusals(Some(op), None)?.is_empty();
+                    }
+                    Some("resource_unavailable")
+                }
             }
         } else {
             Some("unauthorized")
@@ -846,7 +853,7 @@ impl ChatRepository {
                     "unauthorized" => Some("authorization"),
                     "target_unavailable" => Some("target"),
                     "permission_denied" => Some("permission"),
-                    "resource_unavailable" => Some("resource"),
+                    "resource_unavailable" if !credit_refused => Some("resource"),
                     _ => None,
                 };
                 if let Some(h) = hold {

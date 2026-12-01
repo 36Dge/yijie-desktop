@@ -11,6 +11,49 @@ static GENERATION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channe
 static TRANSITION: Mutex<()> = Mutex::const_new(());
 static ACTIVE: Mutex<Option<Workspace>> = Mutex::const_new(None);
 static HOST: std::sync::Mutex<Option<(Workspace, Uuid)>> = std::sync::Mutex::new(None);
+// The database worker is synchronous. Hand it only an expiring projection
+// obtained by Native for the active phone login, never a renderer grant.
+static SCHEDULE: std::sync::Mutex<Option<(u64, Workspace, NativeChatProjection)>> =
+    std::sync::Mutex::new(None);
+
+pub(super) fn schedule_grant(
+    now: i64,
+) -> Result<crate::chat::schedules::ScheduleAuthority, NativeAuthError> {
+    let slot = SCHEDULE
+        .lock()
+        .map_err(|_| NativeAuthError::InvalidTenant)?;
+    let (epoch, workspace, projection) = slot.as_ref().ok_or(NativeAuthError::SignedOut)?;
+    if !fresh()
+        || *epoch != *GENERATION.borrow()
+        || projection.tenant_id != workspace.tenant_id
+        || projection.expires_at <= now
+    {
+        return Err(NativeAuthError::SignedOut);
+    }
+    crate::chat::schedules::ScheduleAuthority::personal(workspace.user_id, projection, now)
+        .map_err(|_| NativeAuthError::InvalidTenant)
+}
+
+fn remember_schedule(
+    epoch: u64,
+    ws: Workspace,
+    projection: NativeChatProjection,
+) -> Result<(), NativeAuthError> {
+    let mut slot = SCHEDULE
+        .lock()
+        .map_err(|_| NativeAuthError::InvalidTenant)?;
+    if !fresh() || *GENERATION.borrow() != epoch || projection.tenant_id != ws.tenant_id {
+        return Err(NativeAuthError::SignedOut);
+    }
+    if slot.as_ref().is_some_and(|(old, owner, p)| {
+        *old == epoch
+            && (*owner != ws || p.authorization_revision > projection.authorization_revision)
+    }) {
+        return Err(NativeAuthError::InvalidTenant);
+    }
+    *slot = Some((epoch, ws, projection));
+    Ok(())
+}
 
 pub(crate) fn host_instance() -> Option<Uuid> {
     HOST.lock().ok()?.as_ref().map(|(_, id)| *id)
@@ -243,7 +286,27 @@ impl NativeAuthRuntime {
             return Err(NativeAuthError::InvalidTenant);
         }
         *active = Some(workspace);
+        remember_schedule(epoch, workspace, projection)?;
         Ok(workspace)
+    }
+
+    pub(crate) async fn refresh_personal_schedule(&self) -> Result<(), NativeAuthError> {
+        let epoch = *GENERATION.borrow();
+        let ws = self.personal_current().await?;
+        let result = self
+            .chat_projection(&ws.tenant_id.to_string(), chrono::Utc::now().timestamp())
+            .await;
+        match result {
+            Ok(projection) => remember_schedule(epoch, ws, projection),
+            Err(_) => {
+                if let Ok(mut slot) = SCHEDULE.lock() {
+                    if slot.as_ref().is_some_and(|(old, _, _)| *old == epoch) {
+                        *slot = None;
+                    }
+                }
+                Err(NativeAuthError::InvalidTenant)
+            }
+        }
     }
     pub(crate) async fn personal_current(&self) -> Result<Workspace, NativeAuthError> {
         self.personal_service()?;

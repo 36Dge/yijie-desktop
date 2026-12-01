@@ -33,6 +33,7 @@ pub(crate) enum Selection {
     Disabled,
     Daily,
     Isolated,
+    Personal,
 }
 impl Selection {
     pub(crate) fn resolve(

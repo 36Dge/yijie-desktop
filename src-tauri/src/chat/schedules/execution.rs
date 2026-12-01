@@ -42,6 +42,9 @@ impl ScheduleAuthority {
             capabilities.push(ScheduleCapability::ScheduleRead);
             if has("task.create") {
                 capabilities.push(ScheduleCapability::ScheduleManage);
+                if has("workspace.use") {
+                    capabilities.push(ScheduleCapability::ScheduleRun);
+                }
             }
         }
         Ok(Self {
@@ -495,6 +498,7 @@ pub(super) fn reserve_in_transaction(
         request_id,
         &Trigger::Manual,
         now,
+        None,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -507,6 +511,7 @@ fn reserve_trigger(
     request_id: &str,
     trigger: &Trigger,
     now: i64,
+    account_operation: Option<Uuid>,
 ) -> Result<RunView, Error> {
     a.require(scope, ScheduleCapability::ScheduleRun, now)?;
     id(request_id)?;
@@ -528,9 +533,11 @@ fn reserve_trigger(
         return Err(Error::ReservationBusy);
     }
     let run = Uuid::now_v7().to_string();
-    let operation = Uuid::now_v7().to_string();
+    // The personal Host claims this exact server-issued send ID. Keep the
+    // same ID in local recovery and the external turn-operation lookup.
+    let operation = account_operation.unwrap_or_else(Uuid::now_v7).to_string();
     let snapshot = encode(&p)?;
-    let mode = frozen_grant_mode(tx,scope,&p,grant_id)?;
+    let mode = frozen_grant_mode(tx, scope, &p, grant_id)?;
     tx.execute("INSERT INTO chat_scheduled_runs(run_id,owner_user_id,tenant_id,format_version,plan_id,plan_revision,schedule_epoch,request_id,request_digest,operation_id,trigger_source,original_run_id,logical_slot,grant_id,snapshot_json,snapshot_digest,workspace_source,workspace_id,permission_mode,delivery_state,native_outcome,needs_attention) VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?15,?16,?17,?10,?11,?12,?13,?14,?18,'reserved','unobserved',0)",params![run,scope.owner_user_id,scope.tenant_id,p.plan_id,p.revision,p.schedule_epoch,request_id,hash,operation,grant_id,snapshot,digest(&snapshot),word(&g.workspace.source)?,g.workspace.resource_id,trigger.word(),trigger.original(),trigger.slot(),mode.as_str()]).map_err(|_|Error::StorageUnavailable)?;
     tx.execute(
         "INSERT INTO chat_scheduled_reservation(singleton,run_id) VALUES(1,?1)",

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { scheduleModelLabel } from "../../domain/scheduled-task-ui";
 import { chatModelsEnabled, kimiK31Candidate } from "../../api/chat-model-client";
+import { readScheduleCreditRefusals, type ScheduleCreditRefusal } from "../../api/personal-sends";
+import { personalLoginEnabled } from "../../authorization/personal-profile";
+import { formatCredits } from "../../api/turn-credits";
 import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { queueScheduleDraftIntent, clearScheduleDraftIntent } from "../../domain/scheduled-draft-intent";
@@ -30,6 +33,22 @@ import { useScheduledManual } from "./use-scheduled-manual";
 const router = useRouter(); const route = useRoute();
 const m = useScheduledManagement();
 const { tab, search, state, order, planFilter, cards, records, capabilities, cursor, loading, writing, error, notice, pending, receipt, context, canManage } = m;
+const creditHistory = shallowRef<ScheduleCreditRefusal[]>([]);
+const creditHistoryUnavailable = ref(false);
+const visibleCreditHistory = computed(() => creditHistory.value.filter(row => row.plan_name.includes(search.value.trim())));
+watch([tab, context, planFilter, loading], async ([activeTab, current, plan, listLoading], _, onCleanup) => {
+  let active = true;
+  onCleanup(() => { active = false; });
+  creditHistory.value = [];
+  creditHistoryUnavailable.value = false;
+  if (!personalLoginEnabled || activeTab !== "records" || !current || listLoading) return;
+  try {
+    const rows = await readScheduleCreditRefusals(current, null, plan || null);
+    if (active) creditHistory.value = rows;
+  } catch {
+    if (active) creditHistoryUnavailable.value = true;
+  }
+}, { immediate: true });
 const permissions = usePermissionStore(); const message = useMessage();
 watch(m.success, value => { if (value) message.success(value); });
 const recoverAuthority = inject(CHAT_AUTHORITY_RETRY_KEY, async () => false);
@@ -329,10 +348,16 @@ onBeforeRouteLeave(() => {
           <NButton v-if="optionsCursor" size="tiny" :loading="optionsLoading" @click="loadOptions(true)">更多任务选项</NButton><NButton v-if="optionsError" size="tiny" @click="loadOptions()">{{ optionsError }} · 重试</NButton>
         </div>
         <section id="scheduled-panel" role="tabpanel" tabindex="-1" :aria-labelledby="`scheduled-panel-tab-${tab}`" :aria-busy="loading">
+          <NAlert v-if="tab === 'records' && creditHistoryUnavailable" type="warning">暂时无法读取积分不足的运行记录。</NAlert>
+          <ul v-if="tab === 'records' && visibleCreditHistory.length" aria-label="积分不足的运行记录">
+            <li v-for="row in visibleCreditHistory" :key="row.request_id">
+              {{ timeLabel(row.recorded_at) }} · {{ row.plan_name }} · 未发送，当时余额为 {{ formatCredits(row.balance_hundredths) }} 积分
+            </li>
+          </ul>
           <div v-if="loading && !(tab === 'plans' ? cards.length : records.length)" :class="tab === 'plans' ? 'schedules-plans' : 'schedules-record-skeleton'" aria-hidden="true">
             <NSkeleton v-for="i in 4" :key="i" :height="tab === 'plans' ? 'var(--yj-layout-schedule-plan-skeleton-height)' : 'var(--yj-layout-schedule-record-row-height)'" />
           </div>
-          <ScheduledEmptyState v-else-if="!(tab === 'plans' ? cards.length : records.length) && !error"
+          <ScheduledEmptyState v-else-if="!(tab === 'plans' ? cards.length : records.length || visibleCreditHistory.length) && !error"
             :variant="hasListFilters ? 'filtered' : tab === 'plans' ? 'plans' : 'records'">
             <NButton v-if="hasListFilters" size="small" @click="search = ''; state = 'all'; planFilter = null">清空筛选</NButton>
             <NButton v-else-if="tab === 'plans'" size="small" type="primary" :bordered="false" :disabled="managementDisabled" @click="create">
@@ -368,6 +393,10 @@ onBeforeRouteLeave(() => {
       </template>
       <NAlert v-if="capabilities?.automatic.reason === 'runtime_unqualified' && cards.some(c => c.summary.raw_state === 'enabled')" type="warning">本地执行服务尚未就绪，已保存计划暂不能投递。<NButton :disabled="autoBusy || autoPending || runPending || runningAction" @click="prepareAutomatic">重新准备本地执行</NButton></NAlert>
       <NAlert v-if="autoError" type="warning" role="alert">任务已开启，本地执行服务暂未就绪。<NButton :loading="autoBusy" @click="prepareAutomatic">重试准备执行服务</NButton></NAlert>
+      <NModal :show="manual.refusedBalance.value !== null" preset="dialog" role="alertdialog" title="积分不足" aria-label="积分不足"
+        :show-icon="false" positive-text="我知道了" @positive-click="manual.refusedBalance.value = null" @close="manual.refusedBalance.value = null">
+        当前余额为 {{ formatCredits(manual.refusedBalance.value ?? 0) }} 积分，暂时无法发送新的对话任务。
+      </NModal>
       <NModal :show="!!completedPlan" preset="dialog" title="一次性任务已结束" aria-label="一次性任务已结束"
         aria-describedby="schedule-completed-description" :show-icon="false" :closable="false"
         negative-text="关闭" positive-text="编辑时间" :positive-button-props="{ type: 'primary', bordered: false, disabled: managementDisabled }"

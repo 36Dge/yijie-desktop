@@ -19,14 +19,145 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS personal_send_intents (
     UNIQUE(session_id,turn_id)
 )";
 
-struct Intent {
+const REFUSALS: &str = "CREATE TABLE IF NOT EXISTS personal_schedule_credit_refusals (
+    request_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES chat_scheduled_plans(plan_id),
+    balance_hundredths INTEGER NOT NULL CHECK(balance_hundredths<=0), revision INTEGER NOT NULL,
+    recorded_at INTEGER NOT NULL, current_rejection INTEGER NOT NULL CHECK(current_rejection IN (0,1))
+)";
+
+#[derive(Serialize)]
+pub(crate) struct ScheduleCreditRefusal {
+    request_id: String,
+    plan_id: String,
+    plan_name: String,
+    balance_hundredths: i64,
+    recorded_at: i64,
+}
+
+pub(super) struct Intent {
     revision: Uuid,
     host: Uuid,
     conversation: Uuid,
     task: Option<Uuid>,
 }
 
-pub(super) fn account_directory(
+impl Intent {
+    pub(super) async fn admit(
+        &self,
+        auth: &NativeAuthRuntime,
+        ws: personal::Workspace,
+        operation: Uuid,
+    ) -> Result<personal::Admission, NativeAuthError> {
+        let mut payload = serde_json::json!({"conversation_ref":self.conversation,"intent_revision":self.revision,"host_instance_id":self.host});
+        if let Some(task) = self.task {
+            payload["task_id"] = serde_json::json!(task);
+        }
+        let accepted = auth.admit_personal_turn(ws, operation, payload).await?;
+        if self.task.is_some_and(|task| task != accepted.task_id) {
+            return Err(NativeAuthError::ResponseRejected);
+        }
+        Ok(accepted)
+    }
+}
+
+pub(super) struct PersonalTurnBinding {
+    pub operation: Uuid,
+    pub session: Uuid,
+    pub turn: Uuid,
+    pub turn_operation: Uuid,
+    pub create_operation: Option<Uuid>,
+}
+
+// A typed expert response has its own published error vocabulary. Pair its
+// request ID with the actual server decision only until the foreground reads it.
+struct ForegroundRefusal {
+    workspace: personal::Workspace,
+    request: Uuid,
+    balance: i64,
+    revision: i64,
+}
+static FOREGROUND_REFUSALS: std::sync::Mutex<std::collections::VecDeque<ForegroundRefusal>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub(super) fn remember_expert_refusal(
+    workspace: personal::Workspace,
+    request: Uuid,
+    balance: i64,
+    revision: i64,
+) {
+    if let Ok(mut refusals) = FOREGROUND_REFUSALS.lock() {
+        if refusals.len() >= 32 {
+            refusals.pop_front();
+        }
+        refusals.push_back(ForegroundRefusal {
+            workspace,
+            request,
+            balance,
+            revision,
+        });
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn personal_take_expert_refusal(
+    auth: State<'_, NativeAuthRuntime>,
+    chat: State<'_, ChatRuntime>,
+    context_id: Uuid,
+    request_id: Uuid,
+) -> Result<Option<serde_json::Value>, super::error::ChatCommandError> {
+    let ws = auth
+        .personal_current()
+        .await
+        .map_err(|_| ChatError::ScopeDenied)?;
+    if !chat.matches_personal(ws) {
+        return Err(ChatError::ScopeDenied.into());
+    }
+    chat.authorization_manager()?.authorize(
+        context_id,
+        ChatAction::ReadSessions,
+        chrono::Utc::now().timestamp(),
+    )?;
+    let mut entries = FOREGROUND_REFUSALS
+        .lock()
+        .map_err(|_| ChatError::OrchestrationUnavailable)?;
+    let refusal = entries
+        .iter()
+        .position(|r| r.workspace == ws && r.request == request_id)
+        .and_then(|i| entries.remove(i));
+    Ok(refusal.map(|r| serde_json::json!({"balance_hundredths":r.balance,"revision":r.revision})))
+}
+
+pub(super) fn bind_admitted_turn(
+    tx: &rusqlite::Transaction<'_>,
+    binding: PersonalTurnBinding,
+    admission: &personal::Admission,
+) -> Result<(), ChatError> {
+    if let Some(create) = binding.create_operation {
+        let n = tx
+            .execute(
+                "UPDATE chat_public_task_bindings SET state='bound',public_task_id=?1
+            WHERE session_id=?2 AND create_operation_id=?3 AND state='pending'",
+                params![
+                    admission.task_id.to_string(),
+                    binding.session.to_string(),
+                    create.to_string()
+                ],
+            )
+            .map_err(map_sqlite_error)?;
+        if n != 1 {
+            return Err(ChatError::ConversationConflict);
+        }
+    }
+    let n = tx.execute("UPDATE personal_send_intents SET send_id=?1,task_id=?2,session_id=?3,turn_id=?4,turn_operation=?5
+        WHERE operation_id=?6 AND send_id IS NULL",params![admission.send_id.to_string(),admission.task_id.to_string(),
+        binding.session.to_string(),binding.turn.to_string(),binding.turn_operation.to_string(),binding.operation.to_string()]).map_err(map_sqlite_error)?;
+    if n != 1 {
+        return Err(ChatError::ConversationConflict);
+    }
+    Ok(())
+}
+
+pub(crate) fn account_directory(
     base: &std::path::Path,
     ws: personal::Workspace,
 ) -> Result<std::path::PathBuf, ChatError> {
@@ -69,13 +200,127 @@ pub(crate) enum Submission {
 }
 
 impl ChatRepository {
-    fn prepare_personal_send(
+    /// Production callers are on the dedicated SQLite worker, before its write
+    /// transaction. Reuse the same server admission and original operation key
+    /// for manual, automatic and replayed schedule requests.
+    pub(super) fn admit_personal_schedule(
+        &mut self,
+        plan: &str,
+        operation: Uuid,
+        session: Option<Uuid>,
+        project: Option<Uuid>,
+        blocks: &[DraftContentBlock],
+        variant: &str,
+    ) -> Result<personal::Admission, ChatError> {
+        let auth = self
+            .schedule_dispatch_authority
+            .clone()
+            .ok_or(ChatError::ScopeDenied)?;
+        let ws = personal::Workspace {
+            user_id: self.scope.owner_uuid()?,
+            tenant_id: self.scope.tenant_uuid()?,
+        };
+        let host = personal::host_instance().ok_or(ChatError::ScopeDenied)?;
+        let intent =
+            self.prepare_schedule_intent(operation, session, project, blocks, host, variant)?;
+        self.clear_schedule_refusal(operation)?;
+        let result = tauri::async_runtime::block_on(intent.admit(&auth, ws, operation));
+        self.record_schedule_admission(operation, plan, result)
+    }
+
+    pub(super) fn clear_schedule_refusal(&self, operation: Uuid) -> Result<(), ChatError> {
+        self.connection
+            .execute_batch(REFUSALS)
+            .map_err(map_sqlite_error)?;
+        self.connection.execute(
+            "UPDATE personal_schedule_credit_refusals SET current_rejection=0 WHERE request_id=?1",
+            [operation.to_string()],
+        ).map_err(map_sqlite_error)?;
+        Ok(())
+    }
+
+    pub(super) fn record_schedule_admission(
+        &self,
+        operation: Uuid,
+        plan: &str,
+        result: Result<personal::Admission, NativeAuthError>,
+    ) -> Result<personal::Admission, ChatError> {
+        match result {
+            Ok(admission) if admission.may_start() => Ok(admission),
+            Err(NativeAuthError::InsufficientCredits { balance, revision }) => {
+                self.connection.execute("INSERT INTO personal_schedule_credit_refusals(request_id,plan_id,balance_hundredths,revision,recorded_at,current_rejection)
+                    VALUES(?1,?2,?3,?4,?5,1) ON CONFLICT(request_id) DO UPDATE SET balance_hundredths=excluded.balance_hundredths, revision=excluded.revision, recorded_at=excluded.recorded_at, current_rejection=1",
+                    params![operation.to_string(),plan,balance,revision,chrono::Utc::now().timestamp()]).map_err(map_sqlite_error)?;
+                Err(ChatError::OrchestrationUnavailable)
+            }
+            Err(
+                NativeAuthError::SignedOut
+                | NativeAuthError::InvalidTenant
+                | NativeAuthError::SessionExpired,
+            ) => Err(ChatError::ScopeDenied),
+            _ => Err(ChatError::OrchestrationUnavailable),
+        }
+    }
+
+    pub(super) fn prepare_schedule_intent(
         &mut self,
         operation: Uuid,
         session: Option<Uuid>,
         project: Option<Uuid>,
         blocks: &[DraftContentBlock],
         host: Uuid,
+        trigger: &str,
+    ) -> Result<Intent, ChatError> {
+        // The scheduler has validated the target directory. A new managed
+        // project is registered inside its later atomic run transaction.
+        let variant = serde_json::to_string(&("schedule-v1", project, trigger))
+            .map_err(|_| ChatError::InvalidInput)?;
+        self.prepare_personal_intent(operation, session, None, blocks, host, Some(&variant))
+    }
+
+    pub(super) fn schedule_credit_refusals(
+        &self,
+        request: Option<Uuid>,
+        plan: Option<Uuid>,
+    ) -> Result<Vec<ScheduleCreditRefusal>, ChatError> {
+        let present:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='personal_schedule_credit_refusals')",[],|r|r.get(0)).map_err(map_sqlite_error)?;
+        if !present {
+            return Ok(Vec::new());
+        }
+        let mut stmt=self.connection.prepare("SELECT r.request_id,r.plan_id,r.balance_hundredths,r.recorded_at,p.name
+            FROM personal_schedule_credit_refusals r JOIN chat_scheduled_plans p ON p.plan_id=r.plan_id
+            WHERE p.owner_user_id=?1 AND p.tenant_id=?2 AND (?3 IS NULL OR (r.request_id=?3 AND r.current_rejection=1)) AND (?4 IS NULL OR r.plan_id=?4)
+            ORDER BY r.recorded_at DESC,r.request_id LIMIT 100").map_err(map_sqlite_error)?;
+        let rows = stmt
+            .query_map(
+                params![
+                    self.scope.owner_user_id,
+                    self.scope.tenant_id,
+                    request.map(|v| v.to_string()),
+                    plan.map(|v| v.to_string())
+                ],
+                |r| {
+                    Ok(ScheduleCreditRefusal {
+                        request_id: r.get(0)?,
+                        plan_id: r.get(1)?,
+                        balance_hundredths: r.get(2)?,
+                        recorded_at: r.get(3)?,
+                        plan_name: r.get(4)?,
+                    })
+                },
+            )
+            .map_err(map_sqlite_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(map_sqlite_error)
+    }
+    pub(super) fn prepare_personal_intent(
+        &mut self,
+        operation: Uuid,
+        session: Option<Uuid>,
+        project: Option<Uuid>,
+        blocks: &[DraftContentBlock],
+        host: Uuid,
+        variant: Option<&str>,
     ) -> Result<Intent, ChatError> {
         if operation.is_nil() || host.is_nil() || session.is_some() && project.is_some() {
             return Err(ChatError::InvalidInput);
@@ -102,8 +347,13 @@ impl ChatRepository {
         } else {
             (operation.to_string(), None)
         };
-        let encoded = serde_json::to_vec(&("personal-send-v1", session, project, blocks))
-            .map_err(|_| ChatError::InvalidInput)?;
+        let encoded = match variant {
+            Some(value) => {
+                serde_json::to_vec(&("personal-send-v2", session, project, blocks, value))
+            }
+            None => serde_json::to_vec(&("personal-send-v1", session, project, blocks)),
+        }
+        .map_err(|_| ChatError::InvalidInput)?;
         let digest = self.market_intent_digest(&encoded);
         self.connection.execute("INSERT INTO personal_send_intents(operation_id,intent_hash,intent_revision,host_instance,conversation_ref,existing_task)
             VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(operation_id) DO NOTHING",
@@ -131,6 +381,7 @@ impl ChatRepository {
         blocks: &[DraftContentBlock],
         revision: u64,
         admission: &personal::Admission,
+        model: Option<&super::models::ModelIntent>,
     ) -> Result<Submission, ChatError> {
         let old: Option<(String,String,String,String)>=self.connection.query_row(
             "SELECT send_id,task_id,session_id,turn_id FROM personal_send_intents WHERE operation_id=?1 AND send_id IS NOT NULL",
@@ -162,44 +413,54 @@ impl ChatRepository {
             draft: false,
             market: false,
         };
+        let creating = session.is_none();
         let (session, turn, turn_op) = if let Some(s) = session {
             (
                 s,
-                Self::enqueue_turn_in_transaction(&tx, ctx, s, blocks, operation)?,
-                operation,
+                Self::enqueue_turn_in_transaction(&tx, ctx, s, blocks, admission.send_id)?,
+                admission.send_id,
             )
         } else {
-            let local = Self::create_session_and_enqueue_in_transaction(
+            let local = Self::create_with_turn_operation(
                 &tx,
                 ctx,
                 project.ok_or(ChatError::InvalidInput)?,
                 blocks,
                 operation,
                 revision,
+                Some(admission.send_id),
             )?;
-            // The public creator-private task was created in the admission transaction.
-            let changed = tx
-                .execute(
-                    "UPDATE chat_public_task_bindings SET state='bound',public_task_id=?1
-                WHERE session_id=?2 AND create_operation_id=?3 AND state='pending'",
-                    params![
-                        admission.task_id.to_string(),
-                        local.session_id.to_string(),
-                        operation.to_string()
-                    ],
-                )
-                .map_err(map_sqlite_error)?;
-            if changed != 1 {
-                return Err(ChatError::ConversationConflict);
-            }
             (local.session_id, local.turn_id, local.turn_operation_id)
         };
-        let changed=tx.execute("UPDATE personal_send_intents SET send_id=?1,task_id=?2,session_id=?3,turn_id=?4,turn_operation=?5
-            WHERE operation_id=?6 AND send_id IS NULL",params![admission.send_id.to_string(),admission.task_id.to_string(),
-            session.to_string(),turn.to_string(),turn_op.to_string(),operation.to_string()]).map_err(map_sqlite_error)?;
-        if changed != 1 {
-            return Err(ChatError::ConversationConflict);
+        if let Some(model) = model {
+            super::models::freeze_conversation(
+                &tx,
+                session,
+                turn_op,
+                creating.then_some(operation),
+                model,
+            )?;
+            super::delivery::initialize(
+                &tx,
+                session,
+                turn,
+                turn_op,
+                creating.then_some(operation),
+                "ordinary",
+                now,
+            )?;
         }
+        bind_admitted_turn(
+            &tx,
+            PersonalTurnBinding {
+                operation,
+                session,
+                turn,
+                turn_operation: turn_op,
+                create_operation: creating.then_some(operation),
+            },
+            admission,
+        )?;
         tx.commit().map_err(map_sqlite_error)?;
         Ok(Submission::Accepted {
             session,
@@ -238,6 +499,63 @@ impl ChatRepository {
     }
 }
 
+#[tauri::command]
+pub(crate) async fn personal_schedule_refusals(
+    auth: State<'_, NativeAuthRuntime>,
+    chat: State<'_, ChatRuntime>,
+    context_id: Uuid,
+    request_id: Option<Uuid>,
+    plan_id: Option<Uuid>,
+) -> Result<Vec<ScheduleCreditRefusal>, super::error::ChatCommandError> {
+    let ws = auth
+        .personal_current()
+        .await
+        .map_err(|_| ChatError::ScopeDenied)?;
+    if !chat.matches_personal(ws) {
+        return Err(ChatError::ScopeDenied.into());
+    }
+    let authority = chat.authorization_manager()?;
+    authority.authorize(
+        context_id,
+        ChatAction::ReadSessions,
+        chrono::Utc::now().timestamp(),
+    )?;
+    auth.refresh_personal_schedule()
+        .await
+        .map_err(|_| ChatError::ScopeDenied)?;
+    let grant = auth
+        .schedule_authority(chrono::Utc::now().timestamp())
+        .map_err(|_| ChatError::ScopeDenied)?;
+    let results = chat
+        .database()
+        .await?
+        .call(move |r| {
+            grant
+                .require(
+                    &r.scope,
+                    super::schedules::execution_generated::ScheduleCapability::ScheduleRead,
+                    chrono::Utc::now().timestamp(),
+                )
+                .map_err(|_| ChatError::ScopeDenied)?;
+            r.schedule_credit_refusals(request_id, plan_id)
+        })
+        .await?;
+    if auth
+        .personal_current()
+        .await
+        .map_err(|_| ChatError::ScopeDenied)?
+        != ws
+    {
+        return Err(ChatError::ScopeDenied.into());
+    }
+    authority.authorize(
+        context_id,
+        ChatAction::ReadSessions,
+        chrono::Utc::now().timestamp(),
+    )?;
+    Ok(results)
+}
+
 impl ChatRuntime {
     pub(crate) async fn personal_turn_for_read(
         &self,
@@ -269,11 +587,14 @@ impl ChatRuntime {
 pub(crate) async fn personal_submit_turn(
     auth: State<'_, NativeAuthRuntime>,
     chat: State<'_, ChatRuntime>,
+    app: tauri::AppHandle,
+    ipc: State<'_, super::ChatIpcRuntime>,
     context_id: Uuid,
     operation_id: Uuid,
     session_id: Option<Uuid>,
     project_id: Option<Uuid>,
     content_blocks: serde_json::Value,
+    model_intent: Option<super::models::ModelIntent>,
 ) -> Result<Submission, super::error::ChatCommandError> {
     let ws = auth
         .personal_current()
@@ -298,21 +619,64 @@ pub(crate) async fn personal_submit_turn(
             chrono::Utc::now().timestamp(),
         )?
     }
+    if let Some(model) = model_intent.as_ref() {
+        if !super::models::enabled()
+            || model.expected_revision < 0
+            || (session_id.is_none() && model.expected_revision != 0)
+        {
+            return Err(ChatError::InvalidInput.into());
+        }
+    }
+    let variant = model_intent
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| ChatError::InvalidInput)?;
     let blocks = super::ipc::personal_content_blocks(content_blocks, operation_id)?;
     let host = personal::bind_host(ws).map_err(|_| ChatError::InvalidConfiguration)?;
     let db = chat.database().await?;
+    let selected_model = model_intent.clone();
     let (intent, blocks) = db
         .call(move |r| {
-            let intent =
-                r.prepare_personal_send(operation_id, session_id, project_id, &blocks, host)?;
-            Ok((intent, blocks))
+            let intent = r.prepare_personal_intent(
+                operation_id,
+                session_id,
+                project_id,
+                &blocks,
+                host,
+                variant.as_deref(),
+            )?;
+            let committed: bool = r
+                .connection
+                .query_row(
+                    "SELECT send_id IS NOT NULL FROM personal_send_intents WHERE operation_id=?1",
+                    [operation_id.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(map_sqlite_error)?;
+            if let Some(model) = selected_model.as_ref().filter(|_| !committed) {
+                super::models::validate_conversation_model(&r.connection, session_id, model)?;
+            }
+            Ok(((intent, committed), blocks))
         })
         .await?;
-    let mut payload = serde_json::json!({"conversation_ref":intent.conversation,"intent_revision":intent.revision,"host_instance_id":intent.host});
-    if let Some(task) = intent.task {
-        payload["task_id"] = serde_json::json!(task);
+    let (intent, committed) = intent;
+    if let Some(model) = model_intent.as_ref().filter(|_| !committed) {
+        let catalog = chat
+            .local_host_bridge()
+            .await?
+            .model_catalog()
+            .await
+            .map_err(|_| ChatError::OrchestrationUnavailable)?;
+        if !catalog.models.iter().any(|item| {
+            item.available
+                && super::models::profile_id(item.profile.profile_id)
+                    == super::models::profile_id(model.profile_id)
+        }) {
+            return Err(ChatError::OrchestrationUnavailable.into());
+        }
     }
-    let admission = match auth.admit_personal_turn(ws, operation_id, payload).await {
+    let admission = match intent.admit(&auth, ws, operation_id).await {
         Ok(value) => value,
         Err(NativeAuthError::InsufficientCredits { balance, revision }) => {
             return Ok(Submission::InsufficientCredits {
@@ -328,21 +692,27 @@ pub(crate) async fn personal_submit_turn(
         Err(_) => return Err(ChatError::OrchestrationUnavailable.into()),
     };
     authority.authorize(context_id, action, chrono::Utc::now().timestamp())?;
-    if intent.task.is_some_and(|task| task != admission.task_id) {
-        return Err(ChatError::ConversationConflict.into());
+    let result = db
+        .call(move |r| {
+            r.commit_personal_send(
+                operation_id,
+                session_id,
+                project_id,
+                &blocks,
+                revision,
+                &admission,
+                model_intent.as_ref(),
+            )
+        })
+        .await?;
+    if matches!(result, Submission::Accepted { .. })
+        && auth.personal_current().await.ok() == Some(ws)
+    {
+        if let Ok(application) = chat.local_conversation_application().await {
+            let _ = ipc.ensure_coordinator(app, application, authority).await;
+        }
     }
-    db.call(move |r| {
-        r.commit_personal_send(
-            operation_id,
-            session_id,
-            project_id,
-            &blocks,
-            revision,
-            &admission,
-        )
-    })
-    .await
-    .map_err(Into::into)
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -381,7 +751,7 @@ mod tests {
         let operation = Uuid::now_v7();
         let blocks = vec![DraftContentBlock::Text("account A draft".to_owned())];
         let before = first
-            .prepare_personal_send(operation, None, None, &blocks, host)
+            .prepare_personal_intent(operation, None, None, &blocks, host, None)
             .unwrap();
         assert_eq!(
             first
@@ -392,7 +762,7 @@ mod tests {
             0
         );
         let replay = first
-            .prepare_personal_send(operation, None, None, &blocks, Uuid::now_v7())
+            .prepare_personal_intent(operation, None, None, &blocks, Uuid::now_v7(), None)
             .unwrap();
         assert_eq!(
             (replay.host, replay.revision),
@@ -403,13 +773,13 @@ mod tests {
         };
         let initial = receipt(Uuid::now_v7());
         let Submission::Accepted { session, turn, .. } = first
-            .commit_personal_send(operation, None, None, &blocks, 1, &initial)
+            .commit_personal_send(operation, None, None, &blocks, 1, &initial, None)
             .unwrap()
         else {
             panic!("missing local acceptance")
         };
         let _ = first
-            .commit_personal_send(operation, None, None, &blocks, 1, &initial)
+            .commit_personal_send(operation, None, None, &blocks, 1, &initial, None)
             .unwrap();
         assert_eq!(
             first.personal_turn_send(session, turn).unwrap(),
@@ -442,15 +812,18 @@ mod tests {
             .unwrap();
         let next = Uuid::now_v7();
         let follow_up = first
-            .prepare_personal_send(next, Some(session), None, &blocks, host)
+            .prepare_personal_intent(next, Some(session), None, &blocks, host, None)
             .unwrap();
         assert_eq!(follow_up.conversation, before.conversation);
         assert_eq!(follow_up.task, Some(initial.task_id));
         let second = receipt(initial.task_id);
         let _ = first
-            .commit_personal_send(next, Some(session), None, &blocks, 1, &second)
+            .commit_personal_send(next, Some(session), None, &blocks, 1, &second, None)
             .unwrap();
-        assert_eq!(first.personal_dispatch_id(next).unwrap(), second.send_id);
+        assert_eq!(
+            first.personal_dispatch_id(second.send_id).unwrap(),
+            second.send_id
+        );
         drop(first);
 
         let other = open(b, 20);

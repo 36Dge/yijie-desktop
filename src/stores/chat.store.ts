@@ -3970,11 +3970,11 @@ export function createChatStoreDefinition(
         ) return CHAT_SUBMISSION_NOT_ACCEPTED;
         const attemptOperationId = (expertIntent ? useChatExpertsStore().submissions[selectedSessionId.value ?? "new"]?.submission.operationId : undefined) ?? submissionOperation(attemptKey);
         if (!markSubmissionDispatching(submissionToken)) return CHAT_SUBMISSION_NOT_ACCEPTED;
-        if (personalLoginEnabled && (expertIntent || modelIntent || marketSelection?.length)) {
-          throw new Error("personal_model_selection_unavailable");
+        if (personalLoginEnabled && marketSelection?.length) {
+          throw new ExpertClientError("unsupported_capability");
         }
-        const created = personalLoginEnabled
-          ? await submitPersonalTurn(bound.contextId, projectId, null, currentBlocks, attemptOperationId)
+        const created = personalLoginEnabled && !expertIntent
+          ? await submitPersonalTurn(bound.contextId, projectId, null, currentBlocks, attemptOperationId, modelIntent)
           : expertIntent !== undefined
           ? await submitExpert(bound.contextId, projectId, null, currentBlocks, attemptOperationId, modelIntent, marketSelection ?? [], expertIntent)
           : marketSelection !== undefined
@@ -4086,9 +4086,9 @@ export function createChatStoreDefinition(
         const attemptOperationId = (expertIntent ? useChatExpertsStore().submissions[selectedSessionId.value ?? "new"]?.submission.operationId : undefined) ?? submissionOperation(attemptKey);
         if (!markSubmissionDispatching(submissionToken)) return CHAT_SUBMISSION_NOT_ACCEPTED;
         let created;
-        if (personalLoginEnabled) {
-          if (expertIntent || modelIntent || marketSelection?.length) throw new Error("personal_model_selection_unavailable");
-          created = await submitPersonalTurn(bound.contextId, null, sessionId, blocks, attemptOperationId);
+        if (personalLoginEnabled && marketSelection?.length) throw new ExpertClientError("unsupported_capability");
+        if (personalLoginEnabled && !expertIntent) {
+          created = await submitPersonalTurn(bound.contextId, null, sessionId, blocks, attemptOperationId, modelIntent);
         } else if (expertIntent !== undefined) {
           created = await submitExpert(bound.contextId, null, sessionId, blocks, attemptOperationId, modelIntent, marketSelection ?? [], expertIntent);
         } else if (marketSelection !== undefined) {

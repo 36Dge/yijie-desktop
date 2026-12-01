@@ -12,6 +12,7 @@ import re
 import runpy
 import shlex
 import subprocess
+import tempfile
 import uuid
 import development_build_plan as build_plan
 
@@ -252,6 +253,34 @@ def verify_workflow_editor(root, state, coze, hashes, current):
         raise ValueError("已登记的工作流编辑器校验失败：" + str(error)) from error
 
 
+def workflow_module_equivalence(root, folder, built):
+    # A dependency used only by another API executable can change the shared Go
+    # manifests. Compare the full runtime filesystem and execution config from
+    # the canonical build before reusing the registered image and its data.
+    lock = root.parent / "yijie-infra/config/workflow-local/images.lock.json"
+    pin = json.loads(lock.read_text())["images"]["go"]
+    require(built.get("go_image") == pin["reference"], "工作流构建工具链已变化，请先完成标准构建。")
+    platform = pin["os"] + "/" + pin["architecture"]
+    with tempfile.TemporaryDirectory() as temp:
+        result = Path(temp) / "iid"
+        command = ["docker", "build", "--platform", platform, "--build-arg", "GO_IMAGE=" + pin["reference"],
+                   "--target", "workflow-runtime", "--iidfile", str(result), "-f", "Dockerfile.workflow-local", "."]
+        subprocess.run(command, cwd=folder, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        candidate = result.read_text().strip()
+        ids = [built["image_id"], candidate]
+        require(all(re.fullmatch(r"sha256:[a-f0-9]{64}", image) for image in ids), "工作流镜像标识无效。")
+        before, after = json.loads(subprocess.check_output(["docker", "image", "inspect", *ids]))
+    def runtime(image):
+        config = dict(image["Config"])
+        labels = dict(config.pop("Labels", None) or {})
+        for key in ("ai.yijie.feature", "ai.yijie.source-digest"):
+            labels.pop(key, None)
+        config["Labels"] = labels
+        return (image["Os"], image["Architecture"], image["RootFS"], config)
+    require(runtime(before) == runtime(after), "工作流运行镜像内容已变化，请先完成标准构建及数据兼容检查。")
+    return candidate
+
+
 def workflow_sources_current(root):
     # The daily session deliberately reuses existing containers and never runs
     # migrations. Check their actual source identity too, including the editor,
@@ -264,14 +293,21 @@ def workflow_sources_current(root):
         hashes = repository_hashes(folder)
         current = candidate_digest(hashes)
         revision = None
+        verified_image = None
         if current != built["source_digest"]:
             revision = recorded_revision(folder, hashes, built["source_digest"])
             require(revision is not None, "工作流镜像来源需要核对；未启动旧版本，请先完成标准工作流构建。")
             inputs = workflow_api_inputs(folder) if name == "api" else INPUTS[repository]
             changed = git(folder, "diff", "--name-only", revision, "--", *inputs).decode().splitlines()
             untracked = git(folder, "ls-files", "--others", "--exclude-standard", "--", *inputs).decode().splitlines()
-            require(not changed and not untracked, "工作流代码尚未进入固定镜像；请先完成标准工作流构建及数据兼容检查。")
+            if name == "api" and changed and set(changed) <= {"go.mod", "go.sum"} and not untracked:
+                verified_image = workflow_module_equivalence(root, folder, built)
+                require(candidate_digest(repository_hashes(folder)) == current, "工作流源码在校验期间已变化，请重新启动。")
+            else:
+                require(not changed and not untracked, "工作流代码尚未进入固定镜像；请先完成标准工作流构建及数据兼容检查。")
         proof.append({"repository": repository, "image_id": built["image_id"], "source_digest": built["source_digest"], "equivalent_source_commit": revision, "code_current": True})
+        if verified_image:
+            proof[-1]["equivalent_runtime_image_id"] = verified_image
         if repository == "yijie-coze":
             verify_workflow_editor(root, state, folder, hashes, current)
     print("DAILY PREFLIGHT: workflow images and editor contain current code", flush=True)

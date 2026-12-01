@@ -3,6 +3,8 @@ import { computed, ref } from "vue";
 import { NCard, NText } from "naive-ui";
 import { nativeAuthClient } from "../../api/native-auth-client";
 import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
+import { personalLoginEnabled } from "../../authorization/personal-profile";
+import { personalAccountLabel } from "../../authorization/personal-workspace";
 import { localWhitelistLoginEnabled } from "../../authorization/local-whitelist-login-config";
 import { authoritativePermissionUiEnabled } from "../../authorization/permission-ui-config";
 import type { PermissionPhase } from "../../domain/permissions";
@@ -223,6 +225,10 @@ async function selectTenant(tenantId: string): Promise<void> {
           <n-text>{{ statusCopy.detail }}</n-text>
 
           <dl v-if="selectedTenant" class="access-state__facts">
+            <div v-if="personalLoginEnabled">
+              <dt>当前账号</dt>
+              <dd>{{ personalAccountLabel() }}</dd>
+            </div>
             <div>
               <dt>当前租户</dt>
               <dd>{{ selectedTenant.displayName }}</dd>
@@ -354,7 +360,8 @@ async function selectTenant(tenantId: string): Promise<void> {
       </n-card>
 
       <n-card class="page__card" title="Sidecar" :bordered="false">
-        <n-text>Desktop 自动管理 Codex Runtime 与 yijie-agent-host sidecar，无需用户登录。</n-text>
+        <n-text v-if="personalLoginEnabled">登录后，易界为当前个人工作空间启动任务服务。</n-text>
+        <n-text v-else>Desktop 自动管理 Codex Runtime 与 yijie-agent-host sidecar，无需用户登录。</n-text>
       </n-card>
     </div>
   </section>

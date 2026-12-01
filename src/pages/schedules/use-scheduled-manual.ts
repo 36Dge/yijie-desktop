@@ -1,5 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ScheduledTaskNativeError } from "../../api/scheduled-task-native-client";
+import { readScheduleCreditRefusals } from "../../api/personal-sends";
+import { personalLoginEnabled } from "../../authorization/personal-profile";
 import type { GrantConfirmation, GrantView, RunView } from "../../domain/scheduled-execution.generated";
 import type { IpcErrorCode, PlanDetail, RecordDetail, RerunPreview, RerunReview, SingleRunKind, SingleRunGrantResult } from "../../api/generated/scheduled-task-ipc-v2.gen";
 import { usePermissionStore } from "../../stores/permission.store";
@@ -18,6 +20,7 @@ export function useScheduledManual(m: ReturnType<typeof useScheduledManagement>,
   const intent = shallowRef<Intent | null>(null);
   const result = shallowRef<RecordDetail | null>(null);
   const direct = ref(false); const startedRunId = ref<string | null>(null);
+  const refusedBalance = ref<number | null>(null);
   const busy = ref(false); const error = ref<IpcErrorCode | null>(null); const notice = ref("");
   let epoch = 0; let disposed = false; let timer: ReturnType<typeof setTimeout> | undefined;
   const pending = computed(() => intent.value !== null);
@@ -30,7 +33,7 @@ export function useScheduledManual(m: ReturnType<typeof useScheduledManagement>,
   const canPrepare = computed(() => !!m.context.value && permissions.hasCapability("schedule.read") && permissions.hasCapability("task.create") && permissions.hasCapability("task.read") && permissions.hasCapability("workspace.use") &&
     (m.capabilities.value?.single_run.available === true || m.capabilities.value?.single_run.reason === "runtime_unqualified"));
   const code = (e: unknown): IpcErrorCode => e instanceof ScheduledTaskNativeError ? e.code : "operation_unknown";
-  function reset() { epoch++; review.value = null; rerun.value = null; intent.value = null; result.value = null; direct.value = false; startedRunId.value = null; notice.value = ""; error.value = null; clearTimeout(timer); }
+  function reset() { epoch++; review.value = null; rerun.value = null; intent.value = null; result.value = null; direct.value = false; startedRunId.value = null; refusedBalance.value = null; notice.value = ""; error.value = null; clearTimeout(timer); }
   function same(i: Intent) { return !disposed && intent.value === i && i.scope === permissions.selectedTenantId; }
   function observeGrant(i: Intent, value: SingleRunGrantResult) {
     const grant = value.grant;
@@ -110,9 +113,24 @@ export function useScheduledManual(m: ReturnType<typeof useScheduledManagement>,
   async function submitManual(i: Intent) {
     if (!i.grant || !same(i)) return;
     i.manualAttempted = true;
-    const run = i.kind === "rerun" && i.rerunReview
-      ? await m.call("schedule_confirm_rerun_v1", { ...i.rerunReview, grant_id: i.grant.grant_id }, i.manualId)
-      : await m.call("schedule_manual_run_v1", { grant_id: i.grant.grant_id, revision: i.confirmation.expected_revision }, i.manualId);
+    let run: RunView;
+    try {
+      run = i.kind === "rerun" && i.rerunReview
+        ? await m.call("schedule_confirm_rerun_v1", { ...i.rerunReview, grant_id: i.grant.grant_id }, i.manualId)
+        : await m.call("schedule_manual_run_v1", { grant_id: i.grant.grant_id, revision: i.confirmation.expected_revision }, i.manualId);
+    } catch (failure) {
+      const context = m.context.value;
+      if (personalLoginEnabled && context && same(i)) {
+        const rows = await readScheduleCreditRefusals(context, i.manualId).catch(() => []);
+        if (rows.length === 1 && same(i) && context === m.context.value) {
+          refusedBalance.value = rows[0]!.balance_hundredths;
+          review.value = null; intent.value = null;
+          await m.refresh();
+          return;
+        }
+      }
+      throw failure;
+    }
     await accepted(i, run, true);
   }
   function failed(i: Intent, e: unknown) {
@@ -181,5 +199,5 @@ export function useScheduledManual(m: ReturnType<typeof useScheduledManagement>,
   watch(m.refreshVersion, dismissFeedback, { flush: "sync" });
   watch(m.context, () => { review.value = null; clearTimeout(timer); dismissFeedback(); });
   onScopeDispose(() => { disposed = true; reset(); });
-  return { review, rerun, targetTitle, intent, pending, busy, error, notice, result, direct, startedRunId, canPrepare, dismissFeedback, open, runNow, openRerun, confirm, query, retry, refreshResult, closeReview };
+  return { review, rerun, targetTitle, intent, pending, busy, error, notice, result, direct, startedRunId, refusedBalance, canPrepare, dismissFeedback, open, runNow, openRerun, confirm, query, retry, refreshResult, closeReview };
 }

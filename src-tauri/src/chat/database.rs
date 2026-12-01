@@ -929,24 +929,33 @@ impl ChatRepository {
             let version: i64 = connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .map_err(map_sqlite_error)?;
-            if ![
-                0,
-                migrations::KIMI_K31_SCHEMA_VERSION,
-                migrations::KIMI_K31_RECOVERY_SCHEMA_VERSION,
-                migrations::DELIVERY_PROOF_SCHEMA_VERSION,
-                migrations::PLAN_RETIREMENT_SCHEMA_VERSION,
-                migrations::ARTIFACT_FILES_SCHEMA_VERSION,
-                migrations::SELECTED_SKILLS_SCHEMA_VERSION,
-                migrations::RETIRED_TOOL_PROFILE_SCHEMA_VERSION,
-                migrations::TOOL_PROFILE_RETIREMENT_SCHEMA_VERSION,
-                migrations::MARKET_INITIAL_HOST_TURN_SCHEMA_VERSION,
-                migrations::MARKET_DECISION_FACTS_SCHEMA_VERSION,
-                migrations::BUILTIN_WEB_SELECTION_SCHEMA_VERSION,
-                migrations::KIMI_HIGH_EFFORT_SCHEMA_VERSION,
-                migrations::MARKET_NATIVE_APPROVAL_SCHEMA_VERSION,
-                migrations::SCHEDULE_PERMISSION_SCHEMA_VERSION,
-            ]
-            .contains(&version)
+            // The first account client used the management schema. Its own
+            // SQLCipher key and the migration ledger have already been verified.
+            let early_personal = crate::native_auth::personal::requested()
+                && matches!(
+                    version,
+                    migrations::SCHEDULE_MANAGEMENT_SCHEMA_VERSION
+                        | migrations::SCHEDULE_TIMING_SCHEMA_VERSION
+                );
+            if !early_personal
+                && ![
+                    0,
+                    migrations::KIMI_K31_SCHEMA_VERSION,
+                    migrations::KIMI_K31_RECOVERY_SCHEMA_VERSION,
+                    migrations::DELIVERY_PROOF_SCHEMA_VERSION,
+                    migrations::PLAN_RETIREMENT_SCHEMA_VERSION,
+                    migrations::ARTIFACT_FILES_SCHEMA_VERSION,
+                    migrations::SELECTED_SKILLS_SCHEMA_VERSION,
+                    migrations::RETIRED_TOOL_PROFILE_SCHEMA_VERSION,
+                    migrations::TOOL_PROFILE_RETIREMENT_SCHEMA_VERSION,
+                    migrations::MARKET_INITIAL_HOST_TURN_SCHEMA_VERSION,
+                    migrations::MARKET_DECISION_FACTS_SCHEMA_VERSION,
+                    migrations::BUILTIN_WEB_SELECTION_SCHEMA_VERSION,
+                    migrations::KIMI_HIGH_EFFORT_SCHEMA_VERSION,
+                    migrations::MARKET_NATIVE_APPROVAL_SCHEMA_VERSION,
+                    migrations::SCHEDULE_PERMISSION_SCHEMA_VERSION,
+                ]
+                .contains(&version)
             {
                 return Err(ChatError::OrchestrationUnavailable);
             }
@@ -2445,6 +2454,26 @@ impl ChatRepository {
         create_operation_id: Uuid,
         authorization_revision: u64,
     ) -> Result<PendingConversation, ChatError> {
+        Self::create_with_turn_operation(
+            transaction,
+            context,
+            project_id,
+            blocks,
+            create_operation_id,
+            authorization_revision,
+            None,
+        )
+    }
+
+    pub(super) fn create_with_turn_operation(
+        transaction: &Transaction<'_>,
+        context: ConversationEnqueueContext<'_>,
+        project_id: Uuid,
+        blocks: &[DraftContentBlock],
+        create_operation_id: Uuid,
+        authorization_revision: u64,
+        admitted_turn: Option<Uuid>,
+    ) -> Result<PendingConversation, ChatError> {
         let scope = context.scope;
         if !context.market {
             super::connectors::selection::require_legacy_operation(
@@ -2561,6 +2590,7 @@ impl ChatRepository {
         let turn_operation_id = context
             .scheduled
             .map(|s| s.operation_id)
+            .or(admitted_turn)
             .unwrap_or_else(Uuid::now_v7);
         let message_id = Uuid::now_v7();
         transaction

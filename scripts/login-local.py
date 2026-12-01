@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import functools
 import hashlib
 import importlib.util
 import json
@@ -24,6 +25,33 @@ infra=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(infra)
 BUILD=ROOT/".local/feat178"
 TARGET=BUILD/"cargo"
 
+@functools.lru_cache(maxsize=1)
+def model_runtime():
+    """Select only the exact multi-model Runtime already pinned by this checkout."""
+    lock=json.loads((ROOT/"contracts/runtime-kimi-k31-pro.candidate.json").read_text())["authority"]
+    candidates=ROOT.parent/"yijie-codex/.yijie/build"
+    for manifest in sorted(candidates.glob("*/aarch64-apple-darwin/runtime-manifest.json")):
+        if manifest.is_symlink() or hashlib.sha256(manifest.read_bytes()).hexdigest()!=lock["runtime_manifest_sha256"]:
+            continue
+        binary=manifest.with_name("codex")
+        if not binary.is_file() or binary.resolve()!=binary: continue
+        with binary.open("rb") as stream:
+            if hashlib.file_digest(stream,"sha256").hexdigest()==lock["runtime_artifact"]["sha256"]:
+                return binary,manifest
+    return None
+
+@functools.lru_cache(maxsize=1)
+def expert_resources():
+    if not model_runtime():return None
+    pin=json.loads((ROOT/"contracts/experts-assets-feat164.candidate.json").read_text())
+    manifest=ROOT.parent/"yijie-connectors/bin/market-worker/current.json"
+    if not manifest.is_file():return None
+    for bundle in [ROOT/".local/feat164-kimi-k31/skill-packages-experts",ROOT.parent/"yijie-skills/dist/skills-experts-feat164-s4"]:
+        if all((bundle/name).is_file() and hashlib.sha256((bundle/name).read_bytes()).hexdigest()==pin[key]
+               for name,key in [("bundle-manifest.json","manifest_sha256"),("authority.json","authority_sha256")]):
+            return bundle,manifest
+    return None
+
 def app_env():
     e=infra.env()
     e.update(VITE_YIJIE_ENV="local",VITE_YIJIE_LOGIN_PROFILE="phone_sms",VITE_YIJIE_CHAT_LOCAL_UI_ENABLED="true",
@@ -35,11 +63,21 @@ def app_env():
              CARGO_TARGET_DIR=str(TARGET))
     for k,end in [("AUTHORIZATION_ENDPOINT","auth"),("TOKEN_ENDPOINT","token"),("JWKS_URI","certs"),("REVOCATION_ENDPOINT","revoke")]:
         e["YIJIE_DESKTOP_OIDC_"+k]=infra.ISSUER+"/protocol/openid-connect/"+end
+    if model_runtime():
+        e.update(VITE_YIJIE_CHAT_MODELS_ENABLED="true",VITE_YIJIE_KIMI_K31_PRO_CANDIDATE="true",
+                 YIJIE_CHAT_MODELS_ENABLED="true",YIJIE_KIMI_K31_PRO_CANDIDATE="true")
+    if resources:=expert_resources():
+        e.update(VITE_YIJIE_EXPERTS_ENABLED="true",YIJIE_PERSONAL_EXPERTS_ENABLED="true",
+                 YIJIE_MARKET_WORKER_MANIFEST=str(resources[1]))
     return e
 
 def desktop_build():
     e=app_env()
-    subprocess.run(["pnpm","exec","tauri","build","--debug","--bundles","app","--no-sign","--config","src-tauri/tauri.personal-local.conf.json"],cwd=ROOT,env=e,check=True)
+    features=["--features","kimi-k31-pro-candidate"] if model_runtime() else []
+    config=json.loads((ROOT/"src-tauri/tauri.personal-local.conf.json").read_text())
+    if resources:=expert_resources():
+        config["bundle"]={"resources":{str(resources[0]):"skill-packages-experts"}}
+    subprocess.run(["pnpm","exec","tauri","build","--debug","--bundles","app","--no-sign",*features,"--config",json.dumps(config)],cwd=ROOT,env=e,check=True)
     bundle=TARGET/"debug/bundle/macos/易界账号验证.app"
     if not bundle.is_dir(): raise infra.LocalError("独立账号 App 构建输出缺失。")
     return bundle
@@ -52,6 +90,14 @@ def build_host():
 def runtime_paths():
     # Read only the reproducible Runtime candidate already used by this workspace.
     # The model credential is passed as its managed path to Host, never read here.
+    keys=HOST/".local/secrets"
+    selected=model_runtime()
+    if selected:
+        binary,manifest=selected
+        result=dict(YIJIE_PERSONAL_RUNTIME_BINARY=str(binary),YIJIE_PERSONAL_RUNTIME_MANIFEST=str(manifest),
+                    YIJIE_PERSONAL_MODEL_KEY_FILE=str(keys/"minimax-api-key"))
+        if (keys/"kimi-api-key").is_file():result["YIJIE_PERSONAL_KIMI_KEY_FILE"]=str(keys/"kimi-api-key")
+        return result
     lock=json.loads((ROOT/"contracts/runtime-input-only.candidate.json").read_text())
     root=ROOT.parent/"yijie-codex/.yijie/build/input-only/aarch64-apple-darwin"
     for name,expected in (("codex",lock["runtime_artifact"]["sha256"]),("runtime-manifest.json",lock["runtime_manifest_sha256"])):

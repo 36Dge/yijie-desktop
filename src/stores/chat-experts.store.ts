@@ -1,4 +1,5 @@
 import { ref, shallowRef } from "vue";
+import { InsufficientPersonalCredits } from "../api/personal-sends";
 import { defineStore } from "pinia";
 import { expertNativeClient, ExpertClientError, type ExpertNativeClient } from "../api/expert-native-client";
 import type { BindingView, BindingSetPayload, ExpertSelection, NativeSubmitPayload, NativeSubmissionResult } from "../domain/experts-v2.generated";
@@ -124,7 +125,7 @@ export function createChatExpertsStoreDefinition(client: ExpertNativeClient, id 
         return result;
       } catch (failure) {
         // A typed definitive rejection is safe to edit. Unknown retains every byte.
-        if (generation === epoch && !prior && failure instanceof ExpertClientError && !["outcome_unknown", "operation_pending", "temporarily_unavailable"].includes(failure.code)) {
+        if (generation === epoch && (failure instanceof InsufficientPersonalCredits || (!prior && failure instanceof ExpertClientError && !["outcome_unknown", "operation_pending", "temporarily_unavailable"].includes(failure.code)))) {
           const next = { ...submissions.value }; delete next[target]; submissions.value = next;
         }
         throw failure;

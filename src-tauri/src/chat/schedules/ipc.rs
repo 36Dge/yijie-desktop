@@ -171,8 +171,10 @@ pub(crate) async fn command(
         ) {
             let host = runtime.local_host_bridge().await;
             let available = match &host {
-                Ok(h) => h.require_draft_capability().await.is_ok(),
-                Err(_) => false,
+                Ok(h) if !crate::native_auth::personal::requested() => {
+                    h.require_draft_capability().await.is_ok()
+                }
+                _ => false,
             };
             if available {
                 let host = host.map_err(|_| Code::from(P::DraftUnavailable))?;
@@ -315,27 +317,11 @@ async fn execute(
     let rid = request_id.clone();
     let personal = if crate::native_auth::personal::requested() {
         let now = execution::now()?;
-        let ws = authority
-            .personal_current()
+        authority
+            .refresh_personal_schedule()
             .await
             .map_err(|_| E::ScopeDenied)?;
-        let projection = authority
-            .chat_projection(&ws.tenant_id.to_string(), now)
-            .await
-            .map_err(|_| E::ScopeDenied)?;
-        if authority
-            .personal_current()
-            .await
-            .map_err(|_| E::ScopeDenied)?
-            != ws
-        {
-            return Err(E::ScopeDenied.into());
-        }
-        Some(super::ScheduleAuthority::personal(
-            ws.user_id,
-            &projection,
-            now,
-        )?)
+        Some(authority.schedule_authority(now)?)
     } else {
         None
     };
