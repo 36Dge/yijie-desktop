@@ -3,11 +3,11 @@
   "feature": "FEAT-174",
   "mode": "local_worktree_candidate",
   "release": false,
-  "host_base_commit": "a7109994f70ea72a21561814bd243a47bd9cd52a",
+  "host_base_commit": "4a10c6ac123ca9ad7fc84642b1cd07bd406a6d96",
   "host_sources": {
     "api/README.md": "d270ca2dabf257b528ee2f178ba03e3d7fb3f1e04ffc8b4414247d4c47c50807",
     "api/artifact-media.candidate.json": "43ba5f71c25d88095e2c528d36f5692f0675afd21a60f26cd97f27211b0cf288",
-    "api/builtin-web.candidate.json": "ec567ca96bc853e7be36cd43fa3d8816912d854bec18126ad0e17d624a03416d",
+    "api/builtin-web.candidate.json": "16b9dab2643991b59417c765a956f80ab339dde0934c3b0ebf428463523d7905",
     "api/chat-models-v2.candidate.json": "c007c4a2ea22619279d9c27409a36b06bb900ba78fff3164627835ec5a00f9c1",
     "api/chat-models.candidate.json": "5b1794bf49a55b14a37a89706f0234f0c00d125ab0cf591d9405f7fc07054ae9",
     "api/compatibility/agent-host-runtime-approval-v6-v2.json": "ab5333f9ff1e76dc06827d72ff81f83701d234f91a2cbf6664f146247f24db60",
