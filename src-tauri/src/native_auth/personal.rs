@@ -341,6 +341,28 @@ impl NativeAuthRuntime {
         }
         Ok(result)
     }
+    pub(crate) async fn account_migration_preview(&self)->Result<serde_json::Value, NativeAuthError>{
+        let ws=self.personal_current().await?;
+        let service=self.personal_service()?;
+        let token=service.access_token(None).await?;
+        let (origin,client)=service.transport.personal_workflow_http()?;
+        let response=client.post(origin.join("v1/me/migration-preview").map_err(|_|NativeAuthError::InvalidConfiguration)?)
+            .bearer_auth(token.expose()).header("X-Yijie-Tenant-ID",ws.tenant_id.to_string())
+            .timeout(std::time::Duration::from_secs(40)).send().await.map_err(|_|NativeAuthError::TransportFailed)?;
+        if response.status()!=reqwest::StatusCode::OK || response.content_length().is_some_and(|n|n>8192){return Err(NativeAuthError::ResponseRejected)}
+        let body=response.bytes().await.map_err(|_|NativeAuthError::TransportFailed)?;
+        if body.len()>8192 || self.personal_current().await?!=ws{return Err(NativeAuthError::ResponseRejected)}
+        serde_json::from_slice(&body).map_err(|_|NativeAuthError::ResponseRejected)
+    }
+    pub(crate) fn personal_workflow_http(&self) -> Result<(url::Url, reqwest::Client), NativeAuthError> {
+        self.personal_service()?.transport.personal_workflow_http()
+    }
+    pub(crate) async fn personal_workflow_access(&self) -> Result<(Workspace, SecretValue), NativeAuthError> {
+        let ws=self.personal_current().await?;
+        let token=self.personal_service()?.access_token(None).await?;
+        if self.personal_current().await? != ws { return Err(NativeAuthError::SignedOut); }
+        Ok((ws,token))
+    }
     pub(crate) async fn personal_credit_history(
         &self,
         book: Option<&str>,

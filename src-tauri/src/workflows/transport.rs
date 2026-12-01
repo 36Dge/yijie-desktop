@@ -9,6 +9,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub(super) struct Transport {
+    authority: Option<crate::native_auth::NativeAuthRuntime>,
     client: Client,
     origin: url::Url,
 }
@@ -25,12 +26,39 @@ impl Transport {
             .build()
             .map_err(|_| error(ErrorCode::ServiceUnavailable))?;
         Ok(Self {
+            authority: None,
             client,
             origin: url::Url::parse(API_ORIGIN)
                 .map_err(|_| error(ErrorCode::ServiceUnavailable))?,
         })
     }
 
+    pub(super) fn personal(
+        authority: crate::native_auth::NativeAuthRuntime,
+    ) -> Result<Self, ErrorResponse> {
+        let (origin, client) = authority
+            .personal_workflow_http()
+            .map_err(|_| error(ErrorCode::ServiceUnavailable))?;
+        Ok(Self {
+            client,
+            origin,
+            authority: Some(authority),
+        })
+    }
+    async fn check_workspace(&self, credentials: &Credentials) -> Result<(), ErrorResponse> {
+        if let Some(auth) = &self.authority {
+            let active = auth
+                .personal_current()
+                .await
+                .map_err(|_| error(ErrorCode::Unauthorized))?;
+            if Some(active) != credentials.workspace {
+                return Err(error(ErrorCode::Unauthorized));
+            }
+        } else if credentials.workspace.is_some() {
+            return Err(error(ErrorCode::Unauthorized));
+        }
+        Ok(())
+    }
     #[cfg(test)]
     pub(super) fn for_normal_loopback_provider(port: u16) -> Self {
         let mut transport = Self::new().expect("test HTTP client");
@@ -146,6 +174,7 @@ impl Transport {
             return Err(error(ErrorCode::InvalidRequest));
         }
         // No renderer-controlled destination, redirects, proxy, Cookie store, or arbitrary headers.
+        self.check_workspace(credentials).await?;
         let mut url = self.origin.clone();
         let (path_part, query) = path
             .split_once('?')
@@ -163,6 +192,9 @@ impl Transport {
             .header("X-Yijie-Run-Epoch", &credentials.epoch)
             .header(ACCEPT, "application/json")
             .header("X-Yijie-Workflow-Metadata", "description-v1");
+        if let Some(ws) = credentials.workspace {
+            request = request.header("X-Yijie-Tenant-ID", ws.tenant_id.to_string());
+        }
         if let Some(session) = session {
             let mut header = HeaderValue::from_str(session.expose())
                 .map_err(|_| error(ErrorCode::SessionExpired))?;
@@ -176,6 +208,7 @@ impl Transport {
             request = request.timeout(Duration::from_secs(2));
         }
         let mut response = request.send().await.map_err(|_| uncertain())?;
+        self.check_workspace(credentials).await?;
         let status = response.status().as_u16();
         if response
             .content_length()

@@ -1183,6 +1183,12 @@ impl ChatRuntime {
     }
 
     pub(crate) async fn ensure_demo_fast_sidecar(&self) -> Result<(), ChatError> {
+        if crate::native_auth::personal::requested() {
+            let auth = self.schedule_authority.as_ref().ok_or(ChatError::ScopeDenied)?;
+            let workspace = auth.personal_current().await.map_err(|_| ChatError::ScopeDenied)?;
+            return self.start_personal_sidecar(workspace).await;
+        }
+
         let enabled = matches!(
             &self.mode,
             RuntimeMode::Local(config) if config.demo_fast

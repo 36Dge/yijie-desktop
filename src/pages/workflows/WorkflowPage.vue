@@ -83,7 +83,14 @@ function cancelCreate() {
   if (route.query.create) void router.replace({ path: "/workflows" });
 }
 async function enterCreated() {
-  if (createdWorkflowId.value) await router.push({ name: "workflow-editor", params: { workflowId: createdWorkflowId.value } });
+  const id = createdWorkflowId.value;
+  if (!id) return;
+  showCreate.value = false;
+  try {
+    await router.push({ name: "workflow-editor", params: { workflowId: id } });
+  } finally {
+    if (route.name === "workflows") showCreate.value = true;
+  }
 }
 async function confirmCreate(input: WorkflowSchemas["CreateInput"]) {
   if (!workflowLocalUiEnabled) return;
@@ -96,7 +103,7 @@ onBeforeRouteLeave(() => {
   if (creating.value || createUncertain.value) { showCreate.value = true; return false; }
   return true;
 });
-const cards = computed(() => workflowCards(workflowLocalUiEnabled ? state.workflows.value.filter(row => !removedIds.value.has(row.workflow_id)) : [], personalLoginEnabled ? [] : MY_WORKFLOWS));
+const cards = computed(() => workflowCards(workflowLocalUiEnabled ? state.workflows.value.filter(row => !removedIds.value.has(row.workflow_id)) : [], MY_WORKFLOWS));
 // Keep the list and rail position in this route instance; refresh in place on return.
 let activated = false;
 onActivated(() => {

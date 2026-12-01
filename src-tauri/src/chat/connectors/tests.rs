@@ -21,6 +21,47 @@ fn install_request(service: &str) -> wire::InstallPayload {
         expected_revision: 0,
     }
 }
+
+#[test]
+fn migration_excludes_demo_chats_and_schedules() {
+    use crate::personal_migration::Connector;
+    use rusqlite::params;
+
+    let mut db = database();
+    let target = scope();
+    let other = scope();
+    db.execute(
+        "INSERT INTO chat_scheduled_plans(plan_id,owner_user_id,tenant_id,revision,schedule_epoch,name,
+        content,rule_json,rule_version,tzdb_version,target_mode,target_state,state,effective_from,cursor_at)
+        VALUES(?1,?2,?3,1,1,'个人草稿','普通文本','{}',1,'local','new_chat_each_run','unbound','paused',0,0)",
+        params![Uuid::now_v7().to_string(),target.owner_user_id,target.tenant_id],
+    ).unwrap();
+    let counts = |db: &Connection| db.query_row(
+        "SELECT (SELECT count(*) FROM chat_sessions), (SELECT count(*) FROM chat_messages),
+                (SELECT count(*) FROM chat_scheduled_plans), (SELECT count(*) FROM chat_scheduled_runs)",
+        [], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?)),
+    ).unwrap();
+    let before = counts(&db);
+    assert_eq!(before, (0,0,1,0));
+    let rows: Vec<_> = ["sorftime", "kimi-web"].into_iter().map(|service| Connector {
+        source_installation: Uuid::now_v7().to_string(), service: service.into(),
+        desired_enabled: true, requires_reauthorization: true,
+    }).collect();
+    let existing = import_connectors(&mut db,&other,rows.clone()).unwrap();
+    let first = import_connectors(&mut db,&target,rows.clone()).unwrap();
+    assert_ne!(first[0].1, existing[0].1);
+    assert!(first[0].2 && !first[1].2);
+    assert_eq!(first, import_connectors(&mut db,&target,rows).unwrap());
+    let imported = |service: &str| db.query_row(
+        "SELECT installed,desired_enabled,credential_ref IS NULL FROM chat_connector_installations
+         WHERE owner_user_id=?1 AND tenant_id=?2 AND service_id=?3",
+        params![target.owner_user_id,target.tenant_id,service],
+        |r| Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?)),
+    ).unwrap();
+    assert_eq!(imported("sorftime"),(true,false,true));
+    assert_eq!(imported("kimi-web"),(false,false,true));
+    assert_eq!(counts(&db), before);
+}
 #[test]
 fn feat162_catalog_preserves_61_distinct_non_secret_services() {
     let product = catalog();

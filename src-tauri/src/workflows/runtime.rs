@@ -57,21 +57,35 @@ pub(crate) struct WorkflowRuntime {
 
 impl WorkflowRuntime {
     pub(crate) fn new(profile: LocalRuntimeProfile, authority: NativeAuthRuntime) -> Self {
+        let configuration = Configuration::from_environment(profile);
+        let transport = if matches!(configuration, Configuration::Personal { .. }) {
+            Transport::personal(authority.clone())
+        } else {
+            Transport::new()
+        };
         Self {
-            configuration: Arc::new(Configuration::from_environment(profile)),
+            configuration: Arc::new(configuration),
             authority,
-            transport: Transport::new().ok().map(Arc::new),
+            transport: transport.ok().map(Arc::new),
             state: Arc::new(Mutex::new(BindingState::default())),
             opening: Arc::new(Mutex::new(())),
             context_revision: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    fn check_authority(&self) -> Result<(), ErrorResponse> {
+    async fn current_owner(&self) -> Result<(uuid::Uuid, uuid::Uuid), ErrorResponse> {
+        if matches!(&*self.configuration, Configuration::Personal { .. }) {
+            let ws = self
+                .authority
+                .personal_current()
+                .await
+                .map_err(|_| error(ErrorCode::Unauthorized))?;
+            return Ok((ws.user_id, ws.tenant_id));
+        }
         self.authority
             .workflow_local_authority()
-            .map_err(|_| error(ErrorCode::Unauthorized))?;
-        Ok(())
+            .map(|(owner, tenant, _)| (owner, tenant))
+            .map_err(|_| error(ErrorCode::Unauthorized))
     }
 
     fn transport(&self) -> Result<&Transport, ErrorResponse> {
@@ -80,9 +94,29 @@ impl WorkflowRuntime {
             .ok_or_else(|| error(ErrorCode::ServiceUnavailable))
     }
 
+    async fn transport_credentials(&self) -> Result<Credentials, ErrorResponse> {
+        match &*self.configuration {
+            Configuration::Personal { epoch } => {
+                let (ws, token) = self
+                    .authority
+                    .personal_workflow_access()
+                    .await
+                    .map_err(|_| error(ErrorCode::Unauthorized))?;
+                Ok(Credentials {
+                    epoch: epoch.clone(),
+                    token,
+                    workspace: Some(ws),
+                })
+            }
+            config => config.credentials(),
+        }
+    }
+
     async fn credentials(&self) -> Result<Credentials, ErrorResponse> {
-        let credentials = self.configuration.credentials()?;
-        self.check_authority()?;
+        let credentials = self.transport_credentials().await?;
+        if credentials.workspace.is_none() {
+            self.current_owner().await?;
+        }
         let mut state = self.state.lock().await;
         if state.shutdown {
             return Err(error(ErrorCode::ServiceUnavailable));
@@ -259,7 +293,8 @@ impl WorkflowRuntime {
                     None,
                 )
                 .await?;
-            self.validate_bootstrap(&bootstrap, &input.workflow_id)?;
+            self.validate_bootstrap(&bootstrap, &input.workflow_id)
+                .await?;
             let mut state = self.state.lock().await;
             if state.shutdown
                 || self.context_revision.load(Ordering::Acquire) != context_revision
@@ -304,15 +339,12 @@ impl WorkflowRuntime {
         installed
     }
 
-    fn validate_bootstrap(
+    async fn validate_bootstrap(
         &self,
         bootstrap: &Bootstrap,
         workflow_id: &str,
     ) -> Result<(), ErrorResponse> {
-        let (owner, tenant, _) = self
-            .authority
-            .workflow_local_authority()
-            .map_err(|_| error(ErrorCode::Unauthorized))?;
+        let (owner, tenant) = self.current_owner().await?;
         let mut node_types = bootstrap.node_types.clone();
         node_types.sort_unstable();
         if bootstrap.workflow.workflow_id != workflow_id
@@ -423,7 +455,8 @@ impl WorkflowRuntime {
                             None,
                         )
                         .await?;
-                    self.validate_bootstrap(&bootstrap, &lease.workflow_id)?;
+                    self.validate_bootstrap(&bootstrap, &lease.workflow_id)
+                        .await?;
                     result.bootstrap = Some(bootstrap);
                 }
                 EditorOperation::ReadDraft => {
@@ -801,7 +834,7 @@ impl WorkflowRuntime {
         input: EditorCloseInput,
     ) -> Result<CloseResult, ErrorResponse> {
         input_valid("EditorCloseInput", &input)?;
-        self.check_authority()?;
+        self.current_owner().await?;
         let editor = {
             let mut state = self.state.lock().await;
             if state
@@ -820,7 +853,7 @@ impl WorkflowRuntime {
             Some(editor) => {
                 // The local binding is already closed even if revocation cannot reach the service.
                 // Return that failure honestly; never recreate the binding or keep its secret alive.
-                let credentials = self.configuration.credentials()?;
+                let credentials = self.transport_credentials().await?;
                 self.retire(&credentials, editor).await
             }
         }
@@ -852,9 +885,10 @@ impl WorkflowRuntime {
                 None
             }
         };
-        if let (Some(editor), Ok(credentials)) = (editor, self.configuration.credentials()) {
-            // Revoke normally after dropping the local binding; failure never restores it.
-            let _ = self.retire(&credentials, editor).await;
+        if let Some(editor) = editor {
+            if let Ok(credentials) = self.transport_credentials().await {
+                let _ = self.retire(&credentials, editor).await;
+            }
         }
     }
 
@@ -865,8 +899,10 @@ impl WorkflowRuntime {
             state.shutdown = true;
             state.editor.take()
         };
-        if let (Some(editor), Ok(credentials)) = (editor, self.configuration.credentials()) {
-            let _ = self.retire(&credentials, editor).await;
+        if let Some(editor) = editor {
+            if let Ok(credentials) = self.transport_credentials().await {
+                let _ = self.retire(&credentials, editor).await;
+            }
         }
     }
 }

@@ -71,6 +71,30 @@ fn inspect_daily_source_counts() {
     }
     assert_eq!(counts["projects"], counts["user_project_active"] + counts["user_project_removed"]
         + counts["managed_chat_projects"] + counts["managed_schedule_projects"]);
+    if let Some(run) = std::env::var_os("YIJIE_ACCOUNT_ASSET_PLAN") {
+        let run=uuid::Uuid::parse_str(run.to_str().unwrap()).unwrap();
+        let folder=PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/ai.yijie.feat178/environment/migrations").join(run.to_string());
+        validate_owner_only_directory(&folder).unwrap();
+        assert_eq!(folder.canonicalize().unwrap(),folder);
+        let mut q=tx.prepare("SELECT installation_id,service_id,desired_enabled,credential_ref IS NOT NULL FROM chat_connector_installations WHERE owner_user_id=?1 AND tenant_id=?2 AND installed=1 ORDER BY service_id").unwrap();
+        let rows:Vec<_>=q.query_map(params![DEMO_FAST_OWNER_USER_ID,DEMO_FAST_TENANT_ID],|row|Ok(serde_json::json!({
+            "source_installation":row.get::<_,String>(0)?, "service":row.get::<_,String>(1)?,
+            "desired_enabled":row.get::<_,bool>(2)?, "requires_reauthorization":row.get::<_,bool>(3)?
+        }))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        drop(q);
+        // New live folder grants require an explicit choice by the receiver.
+        // The original installation currently has zero live user bookmarks.
+        assert_eq!(counts["user_project_active"],0,"live user projects require separate bookmark review");
+        let content=serde_json::to_vec(&serde_json::json!({"schema_version":1,"run":run,"counts":counts,"connectors":rows})).unwrap();
+        let file=folder.join("native-assets.json");
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::io::Write;
+        match std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&file) {
+            Ok(mut f)=>{f.write_all(&content).unwrap();f.sync_all().unwrap();}
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{validate_owner_only_file(&file).unwrap();assert!(std::fs::read(file).unwrap()==content,"native inventory has changed");}
+            Err(_)=>panic!("unable to persist private source facts")
+        }
+    }
     tx.rollback().unwrap();
     println!(
         "FEAT179_DAILY_COUNTS {}",

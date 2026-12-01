@@ -1,6 +1,6 @@
 import {kimiK31Candidate} from "./chat-model-client";
 import { invoke } from "@tauri-apps/api/core";
-import { InsufficientPersonalCredits } from "./personal-sends";
+import { checkPersonalCreditRefusal } from "./personal-sends";
 import { workspaceMemoryScope } from "../authorization/personal-workspace";
 import { EXPERT_COMMANDS, type BindingReadResponse, type BindingSetResponse, type BindingSetPayload, type CatalogSnapshot, type DeveloperInfo, type ErrorCode, type ExpertSelection, type NativeSubmitPayload, type NativeSubmitResponse, type ResourceOperation, type SnapshotResponse, type PrepareResponse } from "../domain/experts-v2.generated";
 import * as validatorsLegacy from "./generated/experts-validator.gen";
@@ -31,10 +31,7 @@ export function createExpertNativeClient(transport: (command: string, args: { re
     try { response = await transport(command, { request }); }
     catch (error) {
       if (account && command==="chat_expert_submit_v1" && validators.validateError(error) && error.requestId===requestId && error.code==="permission_denied") {
-        const denied=await invoke<{balance_hundredths:number;revision:number}|null>("personal_take_expert_refusal",{contextId,requestId}).catch(()=>null);
-        if (denied && account===workspaceMemoryScope() && Number.isSafeInteger(denied.balance_hundredths) && denied.balance_hundredths<=0 && Number.isSafeInteger(denied.revision) && denied.revision>0) {
-          throw new InsufficientPersonalCredits(denied.balance_hundredths,denied.revision);
-        }
+        await checkPersonalCreditRefusal(account, contextId, requestId);
       }
       if (validators.validateError(error) && (error.requestId === requestId || (!mutation && !error.requestId))) throw new ExpertClientError(error.code, error.retryable);
       // An untyped error cannot establish that a mutation did not commit.

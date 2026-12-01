@@ -12,7 +12,7 @@ use tauri::{Manager, State, WebviewWindow};
 pub fn enabled() -> bool {
     std::env::var("YIJIE_ARTIFACT_MEDIA_ENABLED").as_deref() == Ok("true")
         && std::env::var("YIJIE_ENV").as_deref() == Ok("local")
-        && std::env::var("YIJIE_LOCAL_PROFILE").as_deref() == Ok("demo_fast")
+        && (std::env::var("YIJIE_LOCAL_PROFILE").as_deref() == Ok("demo_fast") || crate::native_auth::personal::requested())
 }
 
 // The daily build includes the v12 output reader and its paired Host.

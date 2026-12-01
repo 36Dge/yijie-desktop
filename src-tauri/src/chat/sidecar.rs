@@ -328,6 +328,9 @@ impl SidecarConfig {
                     .as_deref(),
             ));
         }
+        if !demo_fast && crate::native_auth::personal::requested() && self.minimax_provider_enabled {
+            values.extend(permission_child_environment(super::runtime_permissions::enabled(),None,None));
+        }
         if self.feat134_streaming_enabled {
             values.push((FEAT134_STREAMING_ENV, "true".to_owned()));
             if self.feat136_command_tool_items_enabled {
@@ -805,7 +808,7 @@ impl SidecarSupervisor {
             ),
             codex_home: Some(runtime_home),
             test_profile: None,
-            artifact_v3_enabled: false,
+            artifact_v3_enabled: super::artifact_media::enabled(),
             feat128_s10_profile: false,
             minimax_provider_enabled: true,
             image_generation_enabled: false,
@@ -945,7 +948,6 @@ impl SidecarSupervisor {
 
     pub async fn start(&self) -> Result<SidecarState, ChatError> {
         let config = self.config.as_ref().ok_or(ChatError::Disabled)?;
-        config.validate_provider_key_file()?;
         self.refresh_child_state().await;
         let mut state = self.inner.lock().await;
         if state.cleanup_unknown {
@@ -979,6 +981,15 @@ impl SidecarSupervisor {
         if state.child.is_some() {
             return Err(ChatError::SidecarUnavailable);
         }
+        let result = self.launch(config, &mut state).await;
+        if result.is_err() && state.child.is_none() && !state.cleanup_unknown {
+            state.state = SidecarState::Failed;
+        }
+        result
+    }
+
+    async fn launch(&self, config: &SidecarConfig, state: &mut SupervisorState) -> Result<SidecarState, ChatError> {
+        config.validate_provider_key_file()?;
         state.state = SidecarState::Starting;
         let instance_nonce = match resolve_instance_nonce(config.test_profile.as_ref()) {
             Ok(nonce) => nonce,
@@ -1021,14 +1032,19 @@ impl SidecarSupervisor {
                 command.env("YIJIE_CREDIT_DSN_FILE", dsn_file);
             }
         }
+        // A personal Host is created only after Native verifies the workspace and
+        // binds its own mTLS instance. It uses the same pinned tool and skill
+        // release under that workspace's private Host and Runtime directories.
+        let managed_tools = self.demo_fast || (crate::native_auth::personal::requested()
+            && crate::native_auth::personal::host_instance().is_some());
         if read_exact_boolean_environment("YIJIE_FEAT169_NATIVE_TOOLS")? {
-            if !self.demo_fast || self.market_management_only() {
+            if !managed_tools || self.market_management_only() {
                 return Err(ChatError::InvalidConfiguration);
             }
             command.env("YIJIE_FEAT169_NATIVE_TOOLS", "true");
         }
         if read_exact_boolean_environment("YIJIE_FEAT169_INTERACTION_TOOLS")? {
-            if !self.demo_fast
+            if !managed_tools
                 || self.market_management_only()
                 || !read_exact_boolean_environment("YIJIE_FEAT169_NATIVE_TOOLS")?
             {
@@ -1037,7 +1053,7 @@ impl SidecarSupervisor {
             command.env("YIJIE_FEAT169_INTERACTION_TOOLS", "true");
         }
         if read_exact_boolean_environment("YIJIE_FEAT170_TOOL_SEARCH")? {
-            if !self.demo_fast
+            if !managed_tools
                 || self.market_management_only()
                 || !read_exact_boolean_environment("YIJIE_FEAT169_INTERACTION_TOOLS")?
             {
@@ -1046,7 +1062,7 @@ impl SidecarSupervisor {
             command.env("YIJIE_FEAT170_TOOL_SEARCH", "true");
         }
         if read_exact_boolean_environment("YIJIE_FEAT171_DOCUMENT_RUNTIME")? {
-            if !self.demo_fast
+            if !managed_tools
                 || self.market_management_only()
                 || !read_exact_boolean_environment("YIJIE_FEAT169_INTERACTION_TOOLS")?
             {
@@ -1065,7 +1081,7 @@ impl SidecarSupervisor {
             }
         }
         if read_exact_boolean_environment("YIJIE_FEAT174_NATIVE_SKILLS")? {
-            if !self.demo_fast || self.market_management_only() || !read_exact_boolean_environment("YIJIE_FEAT169_NATIVE_TOOLS")? {return Err(ChatError::InvalidConfiguration);}
+            if !managed_tools || self.market_management_only() || !read_exact_boolean_environment("YIJIE_FEAT169_NATIVE_TOOLS")? {return Err(ChatError::InvalidConfiguration);}
             let roots=self.skill_roots.as_ref().ok_or(ChatError::InvalidConfiguration)?;
             let (bundle,market,digest)=crate::skills::native_market_roots(roots).map_err(|_| ChatError::InvalidConfiguration)?;
             command.env("YIJIE_FEAT174_NATIVE_SKILLS","true").env("YIJIE_NATIVE_SKILL_BUNDLE_ROOT",bundle).env("YIJIE_NATIVE_SKILL_BUNDLE_SHA256",digest).env("YIJIE_SKILL_MARKET_ROOT",market);
@@ -1212,17 +1228,17 @@ impl SidecarSupervisor {
             SpawnIdentityOutcome::Exited(exit_status) => {
                 state.child = None;
                 state.instance_nonce = None;
-                finalize_capture(&mut state, Some(exit_status), "exited_during_startup").await;
+                finalize_capture(state, Some(exit_status), "exited_during_startup").await;
                 state.state = SidecarState::Failed;
                 return Err(ChatError::SidecarUnavailable);
             }
             SpawnIdentityOutcome::Unknown => {
-                retain_unknown_child(&mut state, "spawn_identity_unknown");
+                retain_unknown_child(state, "spawn_identity_unknown");
                 return Err(ChatError::CleanupIncomplete);
             }
         };
         state.child_identity = Some(child_identity);
-        self.wait_for_startup(config, &mut state, &instance_nonce)
+        self.wait_for_startup(config, state, &instance_nonce)
             .await
     }
 
@@ -3831,3 +3847,7 @@ mod tests {
         assert!(supervisor.runtime_ready(&config, EXPECTED).await);
     }
 }
+
+#[cfg(all(test, target_os = "macos", feature = "kimi-k31-pro-candidate"))]
+#[path = "personal_product_probe.rs"]
+mod personal_product_probe;

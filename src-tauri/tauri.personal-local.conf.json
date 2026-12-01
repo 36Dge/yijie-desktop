@@ -8,6 +8,7 @@
   "app": {
     "security": {
       "csp": {
+        "frame-src": "https://localhost:19443",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "default-src": "'self' customprotocol: asset:",
         "script-src": "'self'",

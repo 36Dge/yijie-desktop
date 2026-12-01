@@ -102,13 +102,13 @@ pub(crate) async fn personal_open_workspace(
                 let runtime = app.state::<ChatRuntime>();
                 if let Err(error) = runtime.start_personal_sidecar(ws).await {
                     eprintln!("Account Host startup unavailable: {}", error.code());
-                } else if let Err(error) = app
+                } else if std::env::var_os("YIJIE_ACCOUNT_PREVIEW_RUN").is_none() { if let Err(error) = app
                     .state::<ChatIpcRuntime>()
                     .start_scheduled_background(app.clone(), &runtime)
                     .await
                 {
                     eprintln!("Account schedule startup unavailable: {}", error.code());
-                }
+                }}
             }
         } else if !app.state::<ChatRuntime>().matches_personal(ws) {
             return Err(NativeAuthError::InvalidTenant.into());
@@ -116,6 +116,9 @@ pub(crate) async fn personal_open_workspace(
     }
     if auth.personal_current().await? != ws {
         return Err(NativeAuthError::SignedOut.into());
+    }
+    if let Some(runtime)=app.try_state::<ChatRuntime>() {
+        crate::personal_migration::apply(&auth,&runtime,ws).await?;
     }
     Ok(ws)
 }

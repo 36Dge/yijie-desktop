@@ -28,6 +28,7 @@ use chat::{
 use local_profile::LocalRuntimeProfile;
 use native_auth::NativeAuthRuntime;
 mod personal_account;
+mod personal_migration;
 #[cfg(not(feature = "feat126-s10-driver"))]
 use native_auth::{AuthStatus, CommandError, OperationResponse};
 #[cfg(not(feature = "feat126-s10-driver"))]
@@ -482,6 +483,13 @@ pub fn run() {
         chat::personal_sends::personal_take_expert_refusal,
         personal_account::personal_read_balance,
         personal_account::personal_read_credit_history,
+        personal_migration::personal_read_transfer_preview,
+        personal_migration::personal_acknowledge_transfer_preview,
+        personal_migration::personal_transfer_decision,
+        personal_migration::personal_resume_workspace_tasks,
+        personal_migration::personal_apply_approved_migration,
+        personal_migration::personal_migration_preferences,
+        personal_migration::personal_finish_migration,
         chat::personal_sends::personal_submit_turn,
         personal_account::personal_logout,
         native_auth_login,

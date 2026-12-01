@@ -276,7 +276,11 @@ impl ChatRepository {
         }
         let payload = normalize(payload)?;
         let digest = self.market_digest(&payload)?;
-        replay(&self.connection, &self.scope, &payload, &digest)
+        let receipt=replay(&self.connection,&self.scope,&payload,&digest)?;
+        if crate::native_auth::personal::requested() {
+            if let Some(row)=receipt.as_ref(){self.personal_dispatch_id(id(&row.turn_operation_id)?)?;}
+        }
+        Ok(receipt)
     }
 
     /// Same-scope accepted replay precedes current provider/installation checks.
@@ -299,6 +303,7 @@ impl ChatRepository {
         self.freeze_market_submission(payload, authorization_revision, admission)
     }
 
+    #[cfg(test)]
     pub(crate) fn market_submission_admitted(
         &mut self,
         payload: wire::SubmitPayload,
@@ -308,6 +313,7 @@ impl ChatRepository {
         self.freeze_market_submission(payload, revision, admission)
     }
 
+    #[cfg(test)]
     fn freeze_market_submission(
         &mut self,
         payload: wire::SubmitPayload,
@@ -647,9 +653,6 @@ pub(crate) async fn chat_expert_submit_v1(
         let context = id(&request.context_id).map_err(|_| Code::ContextInvalid)?;
         let create = request.payload.submission.session_id.is_none();
         let selected = !request.payload.submission.selection.is_empty();
-        if crate::native_auth::personal::requested() && selected {
-            return Err(Code::UnsupportedCapability);
-        }
         let mut required = vec!["task.read", "task.create"];
         if create {
             required.push("workspace.use");
@@ -881,6 +884,7 @@ pub(crate) async fn chat_market_submit_v1(
     ipc_runtime: tauri::State<'_, crate::chat::ipc::ChatIpcRuntime>,
 ) -> Result<wire::SubmitResponse, wire::Error> {
     use crate::chat::{authorization::AuthorizationFailure, RuntimeMode};
+    use tauri::Manager;
     let auth_error = |e| match e {
         AuthorizationFailure::ContextInvalid => wire::ErrorCode::ContextInvalid,
         AuthorizationFailure::CapabilityDenied => wire::ErrorCode::PermissionDenied,
@@ -981,6 +985,31 @@ pub(crate) async fn chat_market_submit_v1(
         .map_err(|_| wire::ErrorCode::ExecutionUnavailable)?;
         let admission = ExecutionAdmission::from_host(&host, &authority, provider)
             .map_err(|_| wire::ErrorCode::ExecutionUnavailable)?;
+        let account=if crate::native_auth::personal::requested() {
+            let auth=app.state::<crate::native_auth::NativeAuthRuntime>();
+            let ws=auth.personal_current().await.map_err(|_|wire::ErrorCode::PermissionDenied)?;
+            if !chat_runtime.matches_personal(ws){return Err(wire::ErrorCode::PermissionDenied);}
+            if selected {
+                chat_runtime.require_personal_product_access(&["task.create","task.read","connector.use"]).await
+                    .map_err(|_|wire::ErrorCode::PermissionDenied)?;
+            }
+            let instance=crate::native_auth::personal::host_instance().ok_or(wire::ErrorCode::ExecutionUnavailable)?;
+            let payload=request.payload.clone();
+            let op=id(&payload.operation_id).map_err(|_|wire::ErrorCode::InvalidRequest)?;
+            let intent=database.call(move |repo|{
+                let variant=repo.market_digest(&payload)?;
+                repo.prepare_personal_intent(op,payload.session_id.as_deref().map(id).transpose()?,
+                    payload.project_id.as_deref().map(id).transpose()?,&blocks(&payload)?,instance,Some(&variant))
+            }).await.map_err(|_|wire::ErrorCode::InvalidRequest)?;
+            match intent.admit(&auth,ws,op).await {
+                Ok(v) if v.may_start()=>Some(v),
+                Err(crate::native_auth::NativeAuthError::InsufficientCredits{balance,revision})=>{
+                    crate::chat::personal_sends::remember_expert_refusal(ws,id(&request.request_id).map_err(|_|wire::ErrorCode::InvalidRequest)?,balance,revision);
+                    return Err(wire::ErrorCode::PermissionDenied);
+                }
+                _=>return Err(wire::ErrorCode::TemporarilyUnavailable),
+            }
+        }else{None};
         let wake_authority = authority.clone();
         let receipt = database
             .call(move |repo| {
@@ -993,7 +1022,7 @@ pub(crate) async fn chat_market_submit_v1(
                         selected,
                         now,
                         |revision| {
-                            repo.market_submission_admitted(request.payload, revision, admission)
+                            repo.freeze_submission(request.payload, revision, admission, None, account.as_ref())
                                 .map_err(submission_error)
                         },
                     )

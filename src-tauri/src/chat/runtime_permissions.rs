@@ -12,7 +12,7 @@ pub enum PermissionMode {
 
 impl PermissionMode {
     pub(super) fn new_chat_default() -> Self {
-        if enabled() { Self::Full } else { Self::Ask }
+        if enabled() && !crate::native_auth::personal::requested() { Self::Full } else { Self::Ask }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -184,8 +184,8 @@ impl RuntimeApprovalSnapshot {
 
 pub fn enabled() -> bool {
     std::env::var("YIJIE_RUNTIME_PERMISSIONS_ENABLED").as_deref() == Ok("true")
-        && crate::local_profile::LocalRuntimeProfile::from_environment()
-            .is_ok_and(|p| p.is_demo_fast())
+        && (crate::native_auth::personal::requested() || crate::local_profile::LocalRuntimeProfile::from_environment()
+            .is_ok_and(|p| p.is_demo_fast()))
 }
 
 #[cfg(test)]

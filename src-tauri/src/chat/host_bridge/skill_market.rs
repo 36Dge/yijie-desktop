@@ -5,9 +5,14 @@ use crate::skills::market_v2_generated::{Catalog, ErrorResponse, Mutation, Opera
 fn bridge_error(_: HostBridgeError) -> ErrorResponse {
     failure("skill_host_unavailable", true)
 }
-async fn decode<T: serde::de::DeserializeOwned>(response: Response, limit: usize) -> Result<T, ErrorResponse> {
+async fn decode<T: serde::de::DeserializeOwned>(
+    response: Response,
+    limit: usize,
+) -> Result<T, ErrorResponse> {
     let status = response.status();
-    let body = read_json_body_with_limit(response, limit).await.map_err(bridge_error)?;
+    let body = read_json_body_with_limit(response, limit)
+        .await
+        .map_err(bridge_error)?;
     if status != StatusCode::OK {
         let error: ErrorResponse =
             serde_json::from_slice(&body).map_err(|_| failure("skill_contract_mismatch", false))?;
@@ -20,6 +25,21 @@ async fn decode<T: serde::de::DeserializeOwned>(response: Response, limit: usize
 }
 impl HostBridge {
     pub(crate) async fn skill_market_catalog(&self) -> Result<Catalog, ErrorResponse> {
+        // The runtime's model handshake may finish before its local Skill
+        // index has opened. Retry only the read, never a pending user mutation.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let result = self.read_skill_market_catalog().await;
+            if !matches!(&result,Err(err) if err.code=="skill_migration_pending")
+                || tokio::time::Instant::now() >= deadline
+            {
+                return result;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
+
+    async fn read_skill_market_catalog(&self) -> Result<Catalog, ErrorResponse> {
         let response = self
             .authorized_request(Method::GET, "/v2/skills")
             .await
@@ -28,7 +48,11 @@ impl HostBridge {
             .send()
             .await
             .map_err(|_| failure("skill_host_unavailable", true))?;
-        let catalog: Catalog = decode(response, crate::skills::market_v2_generated::MAX_CATALOG_RESPONSE_BYTES).await?;
+        let catalog: Catalog = decode(
+            response,
+            crate::skills::market_v2_generated::MAX_CATALOG_RESPONSE_BYTES,
+        )
+        .await?;
         catalog
             .validate()
             .map_err(|_| failure("skill_contract_mismatch", false))?;

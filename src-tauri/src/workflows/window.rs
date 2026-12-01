@@ -12,9 +12,14 @@ pub(super) fn app_url(url: &Url) -> bool {
 
 fn navigation_allowed(url: &Url) -> bool {
     app_url(url)
-        || (url.scheme() == "http"
+        || (((url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")
             && url.port() == Some(18888)
+            && !crate::native_auth::personal::requested())
+            || (crate::native_auth::personal::requested()
+                && url.scheme() == "https"
+                && url.host_str() == Some("localhost")
+                && url.port() == Some(19443)))
             && url.username().is_empty()
             && url.password().is_none()
             && url.path() == "/editor/"

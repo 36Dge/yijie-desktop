@@ -215,6 +215,19 @@ def main():
     parser.add_argument("--market-acceptance",metavar="RUN_LABEL",help="Explicit local connector acceptance with isolated Native/Host/Runtime data.")
     parser.add_argument("--real-model",action="store_true",help="Use an explicitly authorized real model only in market acceptance; default uses the fixed local protocol peer.")
     args = parser.parse_args()
+    if (Path.home()/"Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json").exists():
+        if args.action in ("start","start-ui"):
+            return subprocess.run([sys.executable,"-B",str(ROOT/"scripts/login-local.py"),"--account-candidate"],cwd=ROOT).returncode
+        if args.action=="build":
+            return subprocess.run([sys.executable,"-B",str(ROOT/"scripts/login-local.py"),"--account-candidate","--build-only"],cwd=ROOT).returncode
+        if args.action in ("ready","services-start"):
+            return subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/account-workflows.py")],check=False).returncode
+        if args.action=="services-stop":
+            return subprocess.run([sys.executable,"-B",str(ROOT/"scripts/login-local.py"),"--account-candidate","--stop"],cwd=ROOT).returncode
+        if args.action=="check":
+            print("日常入口已绑定本机签名账号客户端。")
+            return 0
+
     primary.require(not (args.tool_search_meter or args.document_meter or args.media_meter) or args.action == "start-ui", "Acceptance meter requires start-ui.")
     if args.action == "check":
         check()

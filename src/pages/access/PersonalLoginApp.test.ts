@@ -40,6 +40,7 @@ it("opens the verified personal workspace when the account has several membershi
   const workspace = { tenant_id: tenant, user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
   invoke.mockImplementation(async (action: string) => {
     if (action === "personal_qualification_enabled") return false;
+    if (action === "personal_read_transfer_preview" || action === "personal_migration_preferences") return null;
     if (action === "personal_login") return;
     if (action === "personal_open_workspace") return workspace;
     throw Error("unexpected account operation");

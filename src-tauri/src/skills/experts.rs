@@ -55,12 +55,12 @@ impl SkillRuntime {
         can_manage: bool,
         execution_available: bool,
     ) -> Result<wire::CatalogSnapshot, Error> {
+        let host=self.host(chat).await.map_err(|error|error.expert_error())?;
+        self.expert_catalog_from_host(&host,can_manage,execution_available).await
+    }
+    pub(crate) async fn expert_catalog_from_host(&self, host:&crate::chat::HostBridge, can_manage:bool, execution_available:bool) -> Result<wire::CatalogSnapshot,Error> {
         self.expert_catalog_revision()?;
-        let catalog = self.catalog().map_err(|error| error.expert_error())?;
-        let host = self
-            .host(chat)
-            .await
-            .map_err(|error| error.expert_error())?;
+        let catalog=self.catalog().map_err(|error|error.expert_error())?;
         let snapshot = host
             .list_managed_skills()
             .await

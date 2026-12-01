@@ -1,3 +1,4 @@
+import { personalLoginEnabled } from "../authorization/personal-profile";
 import type { WorkflowEditorBridgeV1 } from "../domain/workflow-editor-bridge.generated";
 import { WorkflowEditorSession } from "./workflow-editor-session";
 import { validateBridge } from "./generated/workflow-local-validator.gen.js";
@@ -9,7 +10,7 @@ import {
   type WorkflowSchemas,
 } from "./workflow-native-client";
 
-export const WORKFLOW_EDITOR_ORIGIN = "http://127.0.0.1:18888";
+export const WORKFLOW_EDITOR_ORIGIN = personalLoginEnabled ? "https://localhost:19443" : "http://127.0.0.1:18888";
 export const WORKFLOW_EDITOR_URL = `${WORKFLOW_EDITOR_ORIGIN}/editor/`;
 const MAX_MESSAGE_BYTES = 524_288;
 

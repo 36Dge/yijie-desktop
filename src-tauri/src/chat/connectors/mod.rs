@@ -495,3 +495,61 @@ command!(market_connectors_operation_read_v1);
 command!(market_connectors_operation_cancel_v1);
 command!(market_connectors_operation_reopen_v1);
 command!(market_connectors_selection_validate_v1);
+
+type ConnectorMapping = (String, String, bool, bool);
+
+fn import_connectors(
+    db: &mut rusqlite::Connection,
+    scope: &ChatScope,
+    rows: Vec<crate::personal_migration::Connector>,
+) -> Result<Vec<ConnectorMapping>, super::ChatError> {
+    use super::ChatError;
+    use rusqlite::{params, OptionalExtension};
+
+    let unavailable = |_| ChatError::DatabaseUnavailable;
+    let tx = db.transaction().map_err(unavailable)?;
+    let mut mappings = Vec::with_capacity(rows.len());
+    for row in rows {
+        let source = Uuid::parse_str(&row.source_installation).map_err(|_| ChatError::InvalidInput)?;
+        let entry = catalog().catalog.iter().find(|e| e.service_id == row.service)
+            .ok_or(ChatError::InvalidInput)?;
+        let retired = row.service == crate::builtin_web::wire::RETIRED_SERVICE_ID;
+        let existing: Option<String> = tx.query_row(
+            "SELECT installation_id FROM chat_connector_installations
+             WHERE owner_user_id=?1 AND tenant_id=?2 AND service_id=?3",
+            params![scope.owner_user_id, scope.tenant_id, row.service], |r| r.get(0),
+        ).optional().map_err(unavailable)?;
+        let target = if let Some(id) = existing {
+            id
+        } else {
+            let id = Uuid::now_v7().to_string();
+            let needs_broker = entry.auth_mode != wire::AuthMode::None || row.requires_reauthorization;
+            let enabled = row.desired_enabled && !needs_broker && !retired;
+            tx.execute(
+                "INSERT INTO chat_connector_installations(
+                    installation_id,owner_user_id,tenant_id,service_id,format_version,revision,generation,
+                    catalog_revision,installed,desired_enabled,created_at,updated_at)
+                 VALUES(?1,?2,?3,?4,1,1,1,?5,?6,?7,unixepoch(),unixepoch())",
+                params![id,scope.owner_user_id,scope.tenant_id,row.service,catalog().catalog_revision,!retired,enabled],
+            ).map_err(unavailable)?;
+            id
+        };
+        mappings.push((source.to_string(), target, row.requires_reauthorization && !retired, row.desired_enabled));
+    }
+    tx.commit().map_err(unavailable)?;
+    Ok(mappings)
+}
+
+impl ChatRuntime {
+    pub(crate) async fn import_account_connectors(
+        &self, workspace: crate::native_auth::personal::Workspace,
+        rows: Vec<crate::personal_migration::Connector>,
+    ) -> Result<Vec<ConnectorMapping>, super::ChatError> {
+        if !self.matches_personal(workspace) {
+            return Err(super::ChatError::ScopeDenied);
+        }
+        self.database().await?.call(move |repo| {
+            import_connectors(&mut repo.connection, &repo.scope, rows)
+        }).await
+    }
+}

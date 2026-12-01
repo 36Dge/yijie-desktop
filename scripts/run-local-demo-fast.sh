@@ -1,4 +1,8 @@
 #!/bin/bash
+if [[ -e "$HOME/Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json" ]]; then
+  echo "本机 Demo 身份已退役，请使用易界账号入口。" >&2
+  exit 3
+fi
 set -euo pipefail
 # Retired Sorftime inputs are never read, prompted for, or forwarded.
 set +x

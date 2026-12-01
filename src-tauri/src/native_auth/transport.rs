@@ -120,6 +120,11 @@ enum Operation {
 }
 
 impl OperationTransport {
+    pub(crate) fn personal_workflow_http(&self) -> Result<(Url, reqwest::Client), NativeAuthError> {
+        if self.api_origin.as_str() != "https://localhost:19443/" { return Err(NativeAuthError::InvalidConfiguration); }
+        Ok((self.api_origin.clone(), self.http.clone()))
+    }
+
     pub(crate) fn local_builtin_web() -> Result<Self, NativeAuthError> {
         if std::env::var("YIJIE_ENV").as_deref() != Ok("local")
             || std::env::var("YIJIE_LOCAL_PROFILE").as_deref() != Ok("demo_fast")

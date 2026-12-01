@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personalLoginEnabled } from "../../authorization/personal-profile";
 import YjTooltip from "../../components/yijie/YjTooltip.vue";
 import { documentPreviewClient } from "../../api/chat-document-preview-client";
 import { messageFileLocationKey, messageFileActionKey, type LocateMessageFile } from "../../composables/useChatMessageLink";
@@ -619,7 +620,7 @@ const stableError = computed(() => errorNotice(
   ),
 ));
 const isStreaming = computed(() => chatStore.phase === "streaming");
-const runtimePermissionsEnabled = import.meta.env.VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED === "true" && import.meta.env.VITE_YIJIE_ENV === "local" && import.meta.env.VITE_YIJIE_LOCAL_PROFILE === "demo_fast";
+const runtimePermissionsEnabled = import.meta.env.VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED === "true" && import.meta.env.VITE_YIJIE_ENV === "local" && (personalLoginEnabled || import.meta.env.VITE_YIJIE_LOCAL_PROFILE === "demo_fast");
 const permissions = useRuntimePermissions(
   () => runtimePermissionsEnabled && !isDraftMode.value && normalPurposeReady.value ? chatStore.context?.contextId ?? null : null,
   () => chatStore.selectedSessionId,

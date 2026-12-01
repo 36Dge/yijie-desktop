@@ -16,6 +16,7 @@ import subprocess
 import sys
 import uuid
 import tempfile
+import time
 from personal_signing import SigningRequired, desktop_identity, sign_desktop
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -28,30 +29,31 @@ CANDIDATE=ROOT/".local/feat179"
 
 @functools.lru_cache(maxsize=1)
 def model_runtime():
-    """Select only the exact multi-model Runtime already pinned by this checkout."""
-    lock=json.loads((ROOT/"contracts/runtime-kimi-k31-pro.candidate.json").read_text())["authority"]
-    candidates=ROOT.parent/"yijie-codex/.yijie/build"
-    for manifest in sorted(candidates.glob("*/aarch64-apple-darwin/runtime-manifest.json")):
-        if manifest.is_symlink() or hashlib.sha256(manifest.read_bytes()).hexdigest()!=lock["runtime_manifest_sha256"]:
-            continue
-        binary=manifest.with_name("codex")
-        if not binary.is_file() or binary.resolve()!=binary: continue
-        with binary.open("rb") as stream:
-            if hashlib.file_digest(stream,"sha256").hexdigest()==lock["runtime_artifact"]["sha256"]:
-                return binary,manifest
-    return None
+    """Resolve the same content-addressed Runtime used by the daily skill profile."""
+    lock=json.loads((ROOT/"contracts/runtime-skill-marketplace.candidate.json").read_text())
+    builds=ROOT.parent/"yijie-codex"
+    root=builds/lock["runtime_relative_path"]
+    if not root.resolve().is_relative_to(builds/".yijie/build") or root.resolve()!=root:
+        raise infra.LocalError("账号 Runtime 路径与日常发行清单不符。")
+    executable,manifest=root/"codex",root/"runtime-manifest.json"
+    for path,expected in ((executable,lock["runtime_artifact"]["sha256"]), (manifest,lock["runtime_manifest_sha256"])):
+        if not path.is_file() or path.resolve()!=path:
+            raise infra.LocalError("缺少日常版的账号 Runtime 构建。")
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream,"sha256").hexdigest()!=expected:
+                raise infra.LocalError("账号 Runtime 版本与日常发行清单不符。")
+    return executable,manifest
 
 @functools.lru_cache(maxsize=1)
 def expert_resources():
-    if not model_runtime():return None
     pin=json.loads((ROOT/"contracts/experts-assets-feat164.candidate.json").read_text())
     manifest=ROOT.parent/"yijie-connectors/bin/market-worker/current.json"
-    if not manifest.is_file():return None
+    if not manifest.is_file():raise infra.LocalError("缺少连接器目录对应的工作进程。")
     for bundle in [ROOT/".local/feat164-kimi-k31/skill-packages-experts",ROOT.parent/"yijie-skills/dist/skills-experts-feat164-s4"]:
         if all((bundle/name).is_file() and hashlib.sha256((bundle/name).read_bytes()).hexdigest()==pin[key]
                for name,key in [("bundle-manifest.json","manifest_sha256"),("authority.json","authority_sha256")]):
             return bundle,manifest
-    return None
+    raise infra.LocalError("缺少与日常发行清单匹配的专家资源。")
 
 def app_env(build=BUILD):
     e=infra.env()
@@ -59,7 +61,7 @@ def app_env(build=BUILD):
         e["VITE_YIJIE_ACCOUNT_CANDIDATE"] = "true"
     e.update(VITE_YIJIE_ENV="local",VITE_YIJIE_LOGIN_PROFILE="phone_sms",VITE_YIJIE_CHAT_LOCAL_UI_ENABLED="true",
              VITE_YIJIE_AUTHORITATIVE_PERMISSION_UI_ENABLED="true",VITE_YIJIE_SKILL_MARKETPLACE_UI_ENABLED="true",
-             VITE_YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
+             VITE_YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_MARKET_CONNECTORS_ENABLED="true",VITE_YIJIE_WORKFLOW_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
              YIJIE_DESKTOP_AUTH_ENVIRONMENT="local-integration",YIJIE_DESKTOP_OIDC_ISSUER=infra.ISSUER,
              YIJIE_DESKTOP_OIDC_CLIENT_ID="yijie-personal-desktop",YIJIE_DESKTOP_API_ORIGIN="https://localhost:19443",
              YIJIE_DESKTOP_LOCAL_CA_PEM_PATH=str(infra.STATE/"ca.pem"),
@@ -67,9 +69,11 @@ def app_env(build=BUILD):
              CARGO_TARGET_DIR=str(build/"cargo"))
     for k,end in [("AUTHORIZATION_ENDPOINT","auth"),("TOKEN_ENDPOINT","token"),("JWKS_URI","certs"),("REVOCATION_ENDPOINT","revoke")]:
         e["YIJIE_DESKTOP_OIDC_"+k]=infra.ISSUER+"/protocol/openid-connect/"+end
-    if model_runtime():
-        e.update(VITE_YIJIE_CHAT_MODELS_ENABLED="true",VITE_YIJIE_KIMI_K31_PRO_CANDIDATE="true",
-                 YIJIE_CHAT_MODELS_ENABLED="true",YIJIE_KIMI_K31_PRO_CANDIDATE="true")
+    e.update(VITE_YIJIE_CHAT_MODELS_ENABLED="true",VITE_YIJIE_KIMI_K31_PRO_CANDIDATE="true",
+             YIJIE_CHAT_MODELS_ENABLED="true",YIJIE_KIMI_K31_PRO_CANDIDATE="true",
+             YIJIE_FEAT169_NATIVE_TOOLS="true",YIJIE_FEAT169_INTERACTION_TOOLS="true",YIJIE_FEAT170_TOOL_SEARCH="true",
+             VITE_YIJIE_INTERACTION_TOOLS="true",VITE_YIJIE_NATIVE_SKILL_INPUT_ENABLED="true",YIJIE_ARTIFACT_MEDIA_ENABLED="true",
+             YIJIE_RUNTIME_PERMISSIONS_ENABLED="true",VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED="true")
     if resources:=expert_resources():
         e.update(VITE_YIJIE_EXPERTS_ENABLED="true",YIJIE_PERSONAL_EXPERTS_ENABLED="true",
                  VITE_YIJIE_FEAT174_NATIVE_SKILLS="true",YIJIE_FEAT174_NATIVE_SKILLS="true",
@@ -78,42 +82,105 @@ def app_env(build=BUILD):
 
 def desktop_build(build=BUILD):
     e=app_env(build)
-    features=["--features","kimi-k31-pro-candidate"] if model_runtime() else []
+    model_runtime()
+    features=["--features","kimi-k31-pro-candidate"]
     config=json.loads((ROOT/"src-tauri/tauri.personal-local.conf.json").read_text())
     if build == CANDIDATE:
         config["build"] = {"beforeBuildCommand": "pnpm exec vite build --outDir .local/feat179/frontend",
                            "frontendDist": "../.local/feat179/frontend"}
-    if resources:=expert_resources():
-        config["bundle"]={"resources":{str(resources[0]):"skill-packages-experts"}}
+    resources=expert_resources()
+    subprocess.run(["node","scripts/sync-native-skill-resources.mjs","--check"],cwd=ROOT,check=True)
+    config["bundle"]={"resources":{str(resources[0]):"skill-packages-experts",
+                                  str(ROOT/".local/skill-marketplace"):"skill-marketplace",
+                                  str(ROOT/".local/skill-packages"):"skill-packages"}}
     subprocess.run(["pnpm","exec","tauri","build","--debug","--bundles","app","--no-sign",*features,"--config",json.dumps(config)],cwd=ROOT,env=e,check=True)
     bundle=build/"cargo/debug/bundle/macos/易界账号验证.app"
     if not bundle.is_dir(): raise infra.LocalError("独立账号 App 构建输出缺失。")
     return bundle
 
 def build_host(build=BUILD):
-    p=HOST/".local"/build.name/"desktop-host";p.parent.mkdir(parents=True,exist_ok=True)
-    subprocess.run(["go","build","-trimpath","-o",str(p),"./cmd/desktop-host"],cwd=HOST,check=True)
-    return p
+    parent=HOST/".local"/build.name/"builds"
+    parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent) as temp:
+        candidate=Path(temp)/"desktop-host"
+        subprocess.run(["go","build","-trimpath","-buildvcs=false","-o",candidate,"./cmd/desktop-host"],cwd=HOST,check=True)
+        with candidate.open("rb") as stream: digest=hashlib.file_digest(stream,"sha256").hexdigest()
+        media=ROOT/".local/development/bin/yijie-artifact-mcp"
+        recorded=json.loads((ROOT/".local/development/startup-build.json").read_text())["artifacts"]["media"]
+        if media.resolve()!=media or not media.is_file():raise infra.LocalError("日常文件工具制品缺失。")
+        with media.open("rb") as f:
+            if hashlib.file_digest(f,"sha256").hexdigest()!=recorded:raise infra.LocalError("文件工具与已核验日常制品不同。")
+        dest=parent/hashlib.sha256((digest+recorded).encode()).hexdigest()/"desktop-host"
+        dest.parent.mkdir(mode=0o700,exist_ok=True)
+        try: os.link(candidate,dest)
+        except FileExistsError:
+            if dest.resolve(strict=True)!=dest or not dest.is_file():raise infra.LocalError("账号 Host 制品路径异常。")
+            with dest.open("rb") as stream:
+                if hashlib.file_digest(stream,"sha256").hexdigest()!=digest:raise infra.LocalError("账号 Host 制品版本不符。")
+        target=dest.with_name("yijie-artifact-mcp")
+        if not target.exists():
+            copy=Path(temp)/"yijie-artifact-mcp"
+            shutil.copy2(media,copy)
+            try:os.link(copy,target)
+            except FileExistsError:pass
+        if target.resolve()!=target or not target.is_file():raise infra.LocalError("文件工具路径异常。")
+        with target.open("rb") as f:
+            if hashlib.file_digest(f,"sha256").hexdigest()!=recorded:raise infra.LocalError("本机文件工具摘要不符。")
+        return dest
 
-def runtime_paths():
+def personal_web_service(runtime):
+    root=infra.STATE/"web"
+    source=ROOT.parent/"yijie-infra/scripts/builtin-web-session.py"
+    sp=importlib.util.spec_from_file_location("account_web_certificates",source)
+    module=importlib.util.module_from_spec(sp);sp.loader.exec_module(module)
+    if not root.exists():
+        with tempfile.TemporaryDirectory(dir=infra.STATE) as temporary:
+            stage=Path(temporary)/"web";stage.mkdir(mode=0o700)
+            module.certificates(stage);stage.rename(root)
+    if root.resolve()!=root or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077:
+        raise infra.LocalError("账号网页服务目录保护状态不符。")
+    binroot=ROOT.parent/"yijie-connectors/.local/feat179/web"
+    binroot.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=binroot) as temp:
+        binary=Path(temp)/"web-executor"
+        subprocess.run(["go","build","-trimpath","-buildvcs=false","-o",binary,"./cmd/web-executor"],cwd=ROOT.parent/"yijie-connectors",check=True)
+        with binary.open("rb") as f: sha=hashlib.file_digest(f,"sha256").hexdigest()
+        dest=binroot/sha/"web-executor";dest.parent.mkdir(mode=0o700,exist_ok=True)
+        try: os.link(binary,dest)
+        except FileExistsError:
+            if dest.resolve()!=dest:raise infra.LocalError("网页执行器制品路径异常。")
+            with dest.open("rb") as f:
+                if hashlib.file_digest(f,"sha256").hexdigest()!=sha:raise infra.LocalError("网页执行器制品版本不符。")
+    key=runtime.get("YIJIE_PERSONAL_KIMI_KEY_FILE")
+    if not key: return None
+    e=infra.env()
+    e.update(YIJIE_WEB_EXECUTOR_ADDRESS="127.0.0.1:19449",YIJIE_WEB_API_ORIGIN="https://127.0.0.1:19450",
+             YIJIE_WEB_SERVICE_CERT_FILE=str(root/"web-executor.pem"),YIJIE_WEB_SERVICE_KEY_FILE=str(root/"web-executor.key"),
+             YIJIE_WEB_SERVICE_CA_FILE=str(root/"ca.pem"),YIJIE_WEB_WORKER_MANIFEST=str(ROOT.parent/"yijie-connectors/bin/market-worker/current.json"),
+             YIJIE_WEB_KIMI_KEY_FILE=key)
+    return dest,e
+
+def runtime_paths(use_operator_store=False):
     # Read only the reproducible Runtime candidate already used by this workspace.
     # The model credential is passed as its managed path to Host, never read here.
-    keys=HOST/".local/secrets"
-    selected=model_runtime()
-    if selected:
-        binary,manifest=selected
-        result=dict(YIJIE_PERSONAL_RUNTIME_BINARY=str(binary),YIJIE_PERSONAL_RUNTIME_MANIFEST=str(manifest),
-                    YIJIE_PERSONAL_MODEL_KEY_FILE=str(keys/"minimax-api-key"))
-        if (keys/"kimi-api-key").is_file():result["YIJIE_PERSONAL_KIMI_KEY_FILE"]=str(keys/"kimi-api-key")
-        return result
-    lock=json.loads((ROOT/"contracts/runtime-input-only.candidate.json").read_text())
-    root=ROOT.parent/"yijie-codex/.yijie/build/input-only/aarch64-apple-darwin"
-    for name,expected in (("codex",lock["runtime_artifact"]["sha256"]),("runtime-manifest.json",lock["runtime_manifest_sha256"])):
-        with (root/name).open("rb") as artifact:
-            if hashlib.file_digest(artifact,"sha256").hexdigest()!=expected:
-                raise infra.LocalError("账号客户端的固定 Runtime 校验未通过。")
-    return dict(YIJIE_PERSONAL_RUNTIME_BINARY=str(root/"codex"),YIJIE_PERSONAL_RUNTIME_MANIFEST=str(root/"runtime-manifest.json"),
-                YIJIE_PERSONAL_MODEL_KEY_FILE=str(HOST/".local/secrets/minimax-api-key"))
+    keys=(infra.STATE/"providers" if use_operator_store or (infra.STATE/"active-account-cutover.json").exists() else HOST/".local/secrets")
+    if use_operator_store and not (infra.STATE/"active-account-cutover.json").exists():
+        keys.mkdir(mode=0o700,exist_ok=True)
+        for name in ("minimax-api-key","kimi-api-key"):
+            old=HOST/".local/secrets"/name;dest=keys/name
+            if name=="kimi-api-key" and not old.exists():continue
+            if old.resolve()!=old or not old.is_file() or old.stat().st_uid!=os.getuid() or old.stat().st_mode & 0o077 or not 0<old.stat().st_size<=8192:
+                raise infra.LocalError("原模型服务凭据的本机保护状态异常。")
+            if dest.exists():
+                if dest.resolve()!=dest or dest.stat().st_uid!=os.getuid() or dest.stat().st_mode & 0o077 or dest.read_bytes()!=old.read_bytes():raise infra.LocalError("账号模型凭据与原配置不符。")
+            else:
+                with dest.open("xb") as f:f.write(old.read_bytes());f.flush();os.fsync(f.fileno())
+
+    binary,manifest=model_runtime()
+    result=dict(YIJIE_PERSONAL_RUNTIME_BINARY=str(binary),YIJIE_PERSONAL_RUNTIME_MANIFEST=str(manifest),
+                YIJIE_PERSONAL_MODEL_KEY_FILE=str(keys/"minimax-api-key"))
+    if (keys/"kimi-api-key").is_file():result["YIJIE_PERSONAL_KIMI_KEY_FILE"]=str(keys/"kimi-api-key")
+    return result
 
 def host_identity(user,tenant,operator_root=None):
     installation=uuid.UUID(json.loads((infra.STATE/"installation.json").read_text())["id"])
@@ -225,13 +292,18 @@ def main():
     parser.add_argument("--account-candidate", action="store_true", help="Use the isolated FEAT-179 account build")
     parser.add_argument("--verification-sms-limit", dest="verification_sms_limit", type=int, choices=[0,1], default=None,
                         help="Optional maximum provider dispatch attempts for this whole account verification (ledger runs default to 0)")
+    parser.add_argument("--verify-transfer",type=uuid.UUID,help="Display the separately funded isolated ledger preview in this actual signed-in workspace")
     args=parser.add_mutually_exclusive_group()
     args.add_argument("--qualify-ledger",nargs=2,type=uuid.UUID,metavar=("RECEIVER_LOGIN","OPERATOR_PROOF"),help="Observe an isolated source-ledger transfer through the signed account client")
     args.add_argument("--renew-sms-budget", metavar="YYYY-MM", help="Allocate the configured cap for the named UTC month")
     for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
+    if (infra.STATE/"active-account-cutover.json").exists():
+        opts.account_candidate=True
     os.umask(0o077)
+    if opts.verify_transfer and (not opts.account_candidate or opts.qualify or opts.qualify_ledger or opts.verification_sms_limit not in (0,1)):
+        parser.error("--verify-transfer requires the normal account client and an explicit verification SMS budget")
     if opts.verification_sms_limit is not None and (not opts.account_candidate or any((opts.prepare, opts.configure, opts.renew_sms_budget, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status))):
         parser.error("--verification-sms-limit requires an account client launch")
     if opts.qualify_ledger:
@@ -248,13 +320,34 @@ def main():
         if opts.stop:
             raise infra.LocalError("本机没有此账号环境。")
         infra.prepare()
+    if opts.account_candidate and opts.build_only:
+        with build_lock(CANDIDATE):
+            build_host(CANDIDATE)
+            desktop_build(CANDIDATE)
+        return
     with (infra.STATE/"client.lock").open("a") as lock:
-        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError: raise infra.LocalError("账号客户端正在使用此环境，请先正常退出。")
+        deadline = time.monotonic() + (30 if opts.stop else 0)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise infra.LocalError("账号客户端正在使用此环境，请先正常退出。")
+                time.sleep(0.2)
         return run_locked(opts)
+
+@contextlib.contextmanager
+def build_lock(build):
+    build.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (build/"build.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        yield
 
 def run_locked(opts):
     if opts.stop:
+        if opts.account_candidate:
+            subprocess.run([sys.executable, "-B", str(ROOT.parent/"yijie-infra/scripts/account-workflows.py"), "--stop"], check=True)
         infra.compose("stop","-t","-1")
         return
     build = CANDIDATE if opts.account_candidate else BUILD
@@ -293,11 +386,12 @@ def run_locked(opts):
         raise infra.LocalError("短信登录尚未配置，请联系维护人员配置账号服务。")
     if status.returncode==4:configure(adapter)
     else:status.check_returncode()
-    app=sign_desktop(desktop_build(build),build/"signed")
-    host=build_host(build)
+    with build_lock(build):
+        app=sign_desktop(desktop_build(build),build/"signed")
+        host=build_host(build)
     runtime={}
     if not opts.qualify:
-        try:runtime=runtime_paths()
+        try:runtime=runtime_paths(use_operator_store=bool(opts.verify_transfer))
         except (OSError,infra.LocalError):print("账号 Runtime 暂不可用，仍可登录并查看个人工作空间。",file=sys.stderr)
     run_id = str(uuid.UUID(os.environ["FEAT178_QUALIFICATION_RUN_ID"])) if opts.qualify and "FEAT178_QUALIFICATION_RUN_ID" in os.environ else str(uuid.uuid4())
     receipt_dir=infra.STATE/"qualification"/run_id
@@ -316,13 +410,47 @@ def run_locked(opts):
     if opts.qualify_ledger:
         api_args=["serve-ledger-rehearsal",run_id,*(str(x) for x in opts.qualify_ledger)]
         (receipt_dir/"native").mkdir(mode=0o700)
-    with service(api,api_args,infra.env(),cwd=API if opts.qualify_ledger else None) as api,service(adapter,sms_args,infra.env()) as sms:
+    api_env=infra.env()
+    workflow_env={}
+    if not opts.qualify:
+        subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/account-workflows.py")],check=True)
+        epoch=(infra.STATE/"workflows/epoch").read_text().strip()
+        editor=ROOT.parent/"yijie-coze/bin/workflow-editor/dist"
+        registration = ROOT.parent/"yijie-infra/config/workflow-local/personal-profile.lock.json"
+        registered = json.loads(registration.read_bytes())
+        manifest = editor/"manifest.json"
+        if editor.resolve() != editor or not manifest.is_file() or manifest.resolve() != manifest or (
+            hashlib.sha256(manifest.read_bytes()).hexdigest() != registered["editor_manifest_sha256"]
+        ):
+            raise infra.LocalError("账号端编辑器与本机登记制品不符。")
+        api_env.update(YIJIE_PERSONAL_WORKFLOWS="true",YIJIE_PERSONAL_WORKFLOW_EDITOR_DIR=str(editor),
+                       YIJIE_PERSONAL_WORKFLOW_EDITOR_SHA256=registered["editor_manifest_sha256"])
+        workflow_env=dict(YIJIE_WORKFLOW_ENABLED="true",YIJIE_PERSONAL_WORKFLOW_EPOCH=str(uuid.UUID(epoch)))
+    if opts.verify_transfer:
+        api_env["YIJIE_ACCOUNT_PREVIEW_RUN"]=str(opts.verify_transfer)
+        workflow_env.update(YIJIE_ACCOUNT_PREVIEW_RUN=str(opts.verify_transfer),YIJIE_ACCOUNT_CUTOVER_RUN=str(opts.verify_transfer))
+    publication=contextlib.nullcontext()
+    active=infra.STATE/"active-account-cutover.json"
+    if active.is_file() and not opts.qualify:
+        marker=json.loads(active.read_text())
+        transfer=str(uuid.UUID(marker["run"]))
+        work=infra.STATE/"migrations"/transfer
+        if not (work/"source-retired.json").is_file():raise infra.LocalError("交接准备尚未完成，请从原批次恢复。")
+        if not (work/"published.json").is_file():
+            workflow_env["YIJIE_ACCOUNT_CUTOVER_RUN"]=transfer
+            publication=service(api,["publish-cutover",transfer],infra.env(),cwd=API)
+    executor=contextlib.nullcontext()
+    if not opts.qualify and (web:=personal_web_service(runtime)):
+        api_env["YIJIE_PERSONAL_WEB"]="true"
+        executor=service(web[0],[],web[1])
+    with publication,executor,service(api,api_args,api_env,cwd=API if opts.qualify_ledger or opts.verify_transfer else None) as api,service(adapter,sms_args,infra.env()) as sms:
         infra.wait_url("https://localhost:19443/ready")
         if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
         while True:
             with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
             e=app_env(build);e.update(YIJIE_PERSONAL_HOST_BINARY=str(host),YIJIE_PERSONAL_HOST_SHA256=host_digest)
             e.update(runtime)
+            e.update(workflow_env)
             if opts.qualify:
                 e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
                          YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))

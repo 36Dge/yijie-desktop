@@ -8,7 +8,20 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
     var root: URL { URL(fileURLWithPath: config["YijieProjectRoot"] as! String) }
     var nativeURL: URL { root.appendingPathComponent(".local/development/target/debug/bundle/macos/易界 AI.app/Contents/MacOS/yijie-desktop") }
     var native: NSRunningApplication? {
-        NSWorkspace.shared.runningApplications.first { $0.executableURL?.standardizedFileURL == nativeURL.standardizedFileURL }
+        let active = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json")
+        if !FileManager.default.fileExists(atPath: active.path) {
+            return NSWorkspace.shared.runningApplications.first { $0.executableURL?.standardizedFileURL == nativeURL.standardizedFileURL }
+        }
+        let builds = root.appendingPathComponent(".local/feat179/signed").standardizedFileURL
+        return NSRunningApplication.runningApplications(withBundleIdentifier: "ai.yijie.feat178.desktop").first { instance in
+            guard let bundle = instance.bundleURL?.standardizedFileURL,
+                  bundle.lastPathComponent == "易界账号验证.app",
+                  instance.executableURL?.standardizedFileURL == bundle.appendingPathComponent("Contents/MacOS/yijie-desktop").standardizedFileURL
+            else { return false }
+            let generation = bundle.deletingLastPathComponent()
+            return generation.deletingLastPathComponent().path == builds.path &&
+                generation.lastPathComponent.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+        }
     }
     var process: Process?
     var log: FileHandle?

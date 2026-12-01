@@ -9,6 +9,7 @@ pub(super) const CREDENTIAL_ENV: &str = "YIJIE_WORKFLOW_CREDENTIAL_FILE";
 
 pub(super) enum Configuration {
     Disabled,
+    Personal { epoch: String },
     Unavailable,
     Enabled { credential_path: PathBuf },
 }
@@ -16,6 +17,7 @@ pub(super) enum Configuration {
 pub(super) struct Credentials {
     pub epoch: String,
     pub token: SecretValue,
+    pub workspace: Option<crate::native_auth::personal::Workspace>,
 }
 
 impl Configuration {
@@ -24,6 +26,21 @@ impl Configuration {
     }
 
     fn from_lookup(profile: LocalRuntimeProfile, lookup: impl Fn(&str) -> Option<String>) -> Self {
+        if !profile.is_demo_fast()
+            && lookup("YIJIE_ENV").as_deref() == Some("local")
+            && lookup("YIJIE_LOGIN_PROFILE").as_deref() == Some("phone_sms")
+            && lookup("YIJIE_WORKFLOW_ENABLED").as_deref() == Some("true")
+        {
+            return match lookup("YIJIE_PERSONAL_WORKFLOW_EPOCH")
+                .and_then(|s| uuid::Uuid::parse_str(&s).ok())
+                .filter(|id| !id.is_nil())
+            {
+                Some(epoch) => Self::Personal {
+                    epoch: epoch.to_string(),
+                },
+                None => Self::Unavailable,
+            };
+        }
         if !profile.is_demo_fast()
             || lookup("YIJIE_ENV").as_deref() != Some("local")
             || lookup("YIJIE_LOCAL_PROFILE").as_deref() != Some("demo_fast")
@@ -42,7 +59,7 @@ impl Configuration {
     pub fn credentials(&self) -> Result<Credentials, ErrorResponse> {
         match self {
             Self::Disabled => Err(error(ErrorCode::ProfileDisabled)),
-            Self::Unavailable => Err(error(ErrorCode::ServiceUnavailable)),
+            Self::Personal { .. } | Self::Unavailable => Err(error(ErrorCode::ServiceUnavailable)),
             Self::Enabled { credential_path } => read_credentials(credential_path),
         }
     }
@@ -52,6 +69,7 @@ fn read_credentials(path: &Path) -> Result<Credentials, ErrorResponse> {
     let value = crate::native_auth::local_service::read_credentials(path)
         .map_err(|_| error(ErrorCode::ServiceUnavailable))?;
     Ok(Credentials {
+        workspace: None,
         epoch: value.epoch,
         token: value.token,
     })
@@ -62,6 +80,7 @@ fn parse_credentials(bytes: &[u8]) -> Result<Credentials, ErrorResponse> {
     let v = crate::native_auth::local_service::parse_credentials(bytes)
         .map_err(|_| error(ErrorCode::ServiceUnavailable))?;
     Ok(Credentials {
+        workspace: None,
         epoch: v.epoch,
         token: v.token,
     })

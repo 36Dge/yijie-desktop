@@ -13,7 +13,8 @@ pub(crate) use runtime::WorkflowRuntime;
 pub(crate) use window::create_main_window;
 
 pub(crate) fn exact_local_enabled() -> bool {
-    exact_local_settings(
+    (crate::native_auth::personal::requested() && std::env::var("YIJIE_ENV").as_deref()==Ok("local")
+        && std::env::var("YIJIE_WORKFLOW_ENABLED").as_deref()==Ok("true")) || exact_local_settings(
         std::env::var("YIJIE_ENV").ok().as_deref(),
         std::env::var("YIJIE_LOCAL_PROFILE").ok().as_deref(),
         std::env::var("YIJIE_WORKFLOW_ENABLED").ok().as_deref(),

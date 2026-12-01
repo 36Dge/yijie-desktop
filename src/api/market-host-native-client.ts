@@ -1,4 +1,6 @@
 import {kimiK31Candidate} from "./chat-model-client";
+import { workspaceMemoryScope } from "../authorization/personal-workspace";
+import { checkPersonalCreditRefusal } from "./personal-sends";
 import { invoke } from "@tauri-apps/api/core";
 import * as validatorsLegacy from "./generated/market-host-native-validator.gen";
 import * as validatorsCurrent from "./generated/market-host-v2-native-validator.gen";
@@ -88,12 +90,16 @@ export function createMarketHostNativeClient(transport: Transport = invoke) {
       return result;
     },
     async submit(contextId: string, payload: SubmitPayload): Promise<SubmissionReceipt> {
+      const account = workspaceMemoryScope();
       const requestId = crypto.randomUUID(); const request = { schemaVersion: 1, requestId, contextId, payload };
       if (!selectionValidators.validateSubmitRequest(request)) throw new MarketChatError("invalid_request");
       let response: unknown;
       try { response = await transport("chat_market_submit_v1", { request }); }
       catch (error) {
-        if (selectionValidators.validateError(error) && error.requestId === requestId) throw new MarketChatError(error.code);
+        if (selectionValidators.validateError(error) && error.requestId === requestId) {
+          if (error.code === "permission_denied") await checkPersonalCreditRefusal(account, contextId, requestId);
+          throw new MarketChatError(error.code);
+        }
         throw new MarketChatError("operation_uncertain", true);
       }
       if (!selectionValidators.validateSubmitResponse(response) || response.requestId !== requestId || response.data.submissionOperationId !== payload.operationId || (payload.sessionId && response.data.sessionId !== payload.sessionId)) throw new MarketChatError("operation_uncertain", true);

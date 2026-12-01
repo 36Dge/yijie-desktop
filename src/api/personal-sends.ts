@@ -5,6 +5,17 @@ import type { ModelIntent } from "./chat-model-client";
 
 type Accepted = Readonly<{ status: "accepted"; sessionId: string; turnId: string; operationId: string }>;
 type Refused = Readonly<{ status: "insufficient_credits"; balance_hundredths: number; revision: number }>;
+export async function checkPersonalCreditRefusal(account: ReturnType<typeof workspaceMemoryScope>, contextId: string, requestId: string) {
+  if (!account) return;
+  const denied = await invoke<{ balance_hundredths: number; revision: number } | null>(
+    "personal_take_expert_refusal", { contextId, requestId },
+  ).catch(() => null);
+  if (denied && account === workspaceMemoryScope() && Number.isSafeInteger(denied.balance_hundredths)
+      && denied.balance_hundredths <= 0 && Number.isSafeInteger(denied.revision) && denied.revision > 0) {
+    throw new InsufficientPersonalCredits(denied.balance_hundredths, denied.revision);
+  }
+}
+
 export class PersonalSendAlreadyProcessed extends Error {}
 
 export type ScheduleCreditRefusal = Readonly<{

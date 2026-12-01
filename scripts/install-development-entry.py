@@ -1,4 +1,5 @@
 """Build/update the small, fixed local launcher; never package the desktop app."""
+import argparse
 import hashlib
 import json
 import os
@@ -6,12 +7,22 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 IDENTIFIER = "ai.yijie.development-entry"
 
 
-def install():
+def recorded(app):
+    receipt = json.loads((app.parent / "build.json").read_text())
+    executable = app / "Contents/MacOS/YijieDevelopmentEntry"
+    return (app.resolve(strict=True) == app and receipt.get("project") == str(ROOT)
+            and receipt.get("identifier") == IDENTIFIER
+            and hashlib.sha256(executable.read_bytes()).hexdigest() == receipt.get("binary_sha256")
+            and plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("YijieProjectRoot") == str(ROOT))
+
+
+def install(prepare=False):
     output = ROOT / ".local/development/launcher"
     app = output / "易界.app"
     receipt = output / "build.json"
@@ -34,13 +45,15 @@ def install():
     source = ROOT / "scripts/development-entry.swift"
     config = plistlib.dumps(info, sort_keys=True)
     digest = hashlib.sha256(source.read_bytes() + config).hexdigest()
+    legacy = app
+    output = ROOT / ".local/development/launcher-builds" / digest
+    app = output / "易界.app"
+    receipt = output / "build.json"
+    executable = app / "Contents/MacOS/YijieDevelopmentEntry"
     if app.exists():
         old = json.loads(receipt.read_text())
-        if old.get("project") != str(ROOT) or old.get("identifier") != IDENTIFIER or hashlib.sha256(executable.read_bytes()).hexdigest() != old["binary_sha256"]:
+        if old.get("source_sha256") != digest or not recorded(app):
             raise ValueError("Existing launcher is not the recorded project output; left untouched")
-        rows = subprocess.check_output(["ps", "-axo", "comm="], text=True).splitlines()
-        if str(executable) in rows:
-            raise ValueError("Quit the launcher normally before updating its build")
     else:
         old = {}
     output.mkdir(parents=True, exist_ok=True)
@@ -55,15 +68,31 @@ def install():
         shutil.copyfile(ROOT / "src-tauri/icons/icon.icns", app / "Contents/Resources/icon.icns")
         receipt.write_text(json.dumps({"project": str(ROOT), "identifier": IDENTIFIER, "source_sha256": digest,
                                        "binary_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}, indent=2) + "\n")
-    for link in [Path.home() / "Applications/易界.app", Path.home() / "Desktop/易界.app"]:
-        if link.is_symlink() and link.resolve() == app:
-            continue
+    if prepare:
+        print("启动入口已构建。")
+        return
+    links = [Path.home() / "Applications/易界.app", Path.home() / "Desktop/易界.app"]
+    for link in links:
+        if link.is_symlink():
+            target = link.resolve(strict=True)
+            if (target == legacy or target.parent.parent == output.parent) and recorded(target):
+                continue
         if link.exists() or link.is_symlink():
             raise ValueError("Existing user entry left untouched: " + str(link))
-        link.symlink_to(app, target_is_directory=True)
+    for link in links:
+        if link.is_symlink() and link.resolve() == app:
+            continue
+        temporary = link.with_name(".yijie-entry-" + uuid.uuid4().hex)
+        temporary.symlink_to(app, target_is_directory=True)
+        try:
+            os.replace(temporary, link)
+        finally:
+            temporary.unlink(missing_ok=True)
     print("Fixed launcher installed:", Path.home() / "Desktop/易界.app")
     print("Only this project-owned launcher was built; no desktop package or data copy.")
 
 
 if __name__ == "__main__":
-    install()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepare", action="store_true")
+    install(parser.parse_args().prepare)
