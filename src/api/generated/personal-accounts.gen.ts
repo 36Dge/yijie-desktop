@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Admit a new or repeated conversation send
-         * @description Checks membership, capability and creator before any balance is disclosed. Locks the account against settlement. A matching past intent is resolved before checking the current balance. On a fresh intent only a positive settled balance permits admission. First task, admission and audit commit together. A continuation may also use a committed historical conversation-to-task binding owned by this user in this tenant. Importing a binding creates no admission or dispatch. An unavailable cutover returns unavailable before any new admission. No amount is reserved. This reply proves admission only.
+         * @description Checks membership, capability and creator before any balance is disclosed. Locks the account against settlement. A matching past intent is resolved before checking the current balance. On a fresh intent only a positive settled balance permits admission. First task, admission and audit commit together. Continuations require an existing admission for this personal account and task. An unavailable cutover returns unavailable before any new admission. No amount is reserved. This reply proves admission only.
          */
         post: operations["admitPersonalSend"];
         delete?: never;
@@ -124,56 +124,10 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/me/conversation-history/{conversation_ref}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Resolve an imported conversation
-         * @description Resolves a committed historical mapping to the private task owned by the caller. Opening it grants read access under the current resource permissions. A separate normal admission is required for each new send.
-         */
-        get: operations["readPersonalHistoryBinding"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/me/conversation-history/{conversation_ref}/threads/{thread_id}/turns/{turn_id}/credits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read the credits for one imported turn
-         * @description The conversation, source thread and turn must all match one committed binding for this account. Use the mapped root and its recorded points with the current account balance. Pending and settled zero remain distinct.
-         */
-        get: operations["readPersonalHistoryTurnCredits"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        HistoricalTaskBinding: {
-            /** Format: uuid */
-            conversation_ref: string;
-            /** Format: uuid */
-            task_id: string;
-        };
         CreditPostingPage: {
             items: components["schemas"]["PersonalCreditPosting"][];
             next_cursor?: string;
@@ -316,9 +270,6 @@ export interface components {
         PageSize: number;
         PageCursor: string;
         PostingId: string;
-        ConversationRef: string;
-        ThreadId: string;
-        TurnId: string;
     };
     requestBodies: never;
     headers: never;
@@ -736,70 +687,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreditPostingLinePage"];
-                };
-            };
-            400: components["responses"]["InvalidInput"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["AccessDenied"];
-            404: components["responses"]["MissingResource"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    readPersonalHistoryBinding: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Requested personal tenant, checked against live membership. */
-                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
-            };
-            path: {
-                conversation_ref: components["parameters"]["ConversationRef"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Resolve an imported conversation. */
-            200: {
-                headers: {
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HistoricalTaskBinding"];
-                };
-            };
-            400: components["responses"]["InvalidInput"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["AccessDenied"];
-            404: components["responses"]["MissingResource"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    readPersonalHistoryTurnCredits: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Requested personal tenant, checked against live membership. */
-                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
-            };
-            path: {
-                conversation_ref: components["parameters"]["ConversationRef"];
-                thread_id: components["parameters"]["ThreadId"];
-                turn_id: components["parameters"]["TurnId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Read the credits for one imported turn. */
-            200: {
-                headers: {
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CreditSnapshot"];
                 };
             };
             400: components["responses"]["InvalidInput"];
