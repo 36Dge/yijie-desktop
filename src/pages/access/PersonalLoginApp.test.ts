@@ -3,9 +3,14 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import Login from "./PersonalLoginApp.vue";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, usePermissionStore, replace } = vi.hoisted(() => ({
+  invoke: vi.fn(), usePermissionStore: vi.fn(), replace: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
-afterEach(() => { invoke.mockReset(); });
+vi.mock("../../App.vue", () => ({ default: { template: "<main>新建任务</main>" } }));
+vi.mock("../../router", () => ({ router: { install() {}, replace, isReady: async () => {} } }));
+vi.mock("../../stores/permission.store", () => ({ usePermissionStore }));
+afterEach(() => { vi.resetAllMocks(); });
 
 it("opens a fresh login in the browser and ignores a response after cancellation", async () => {
   let finish!: () => void;
@@ -26,4 +31,32 @@ it("opens a fresh login in the browser and ignores a response after cancellation
   expect(wrapper.get('[role="status"]').text()).toContain("已取消");
   expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_open_workspace");
   wrapper.unmount();
+});
+
+it("opens the verified personal workspace when the account has several memberships", async () => {
+  const tenant = "2cb364ee-f10a-4c2f-a15f-ceb238b01a3d";
+  const workspace = { tenant_id: tenant, user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
+  invoke.mockImplementation(async (action: string) => {
+    if (action === "personal_qualification_enabled") return false;
+    if (action === "personal_login") return;
+    if (action === "personal_open_workspace") return workspace;
+    throw Error("unexpected account operation");
+  });
+  const permissions = {
+    phase: "tenant-selection-required", isReady: false, selectedTenantId: "",
+    ensureInitialized: async () => {}, hasCapability: (key: string) => key === "task.create",
+    selectTenant: vi.fn(async (id: string) => {
+      permissions.selectedTenantId = id;
+      permissions.isReady = true;
+    }),
+  };
+  usePermissionStore.mockReturnValue(permissions);
+  const wrapper = mount(Login);
+  try {
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/chat"));
+    expect(permissions.selectTenant).toHaveBeenCalledExactlyOnceWith(tenant);
+    expect(invoke).toHaveBeenCalledWith("personal_open_workspace", { selected: null });
+  } finally {
+    wrapper.unmount();
+  }
 });

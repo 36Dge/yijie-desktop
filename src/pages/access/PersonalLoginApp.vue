@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef, type App as VueApp } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch, type App as VueApp } from "vue";
 import { personalLogoutEvent } from "../../authorization/personal-logout";
 import { createPinia } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
@@ -11,17 +11,17 @@ type Workspace = components["schemas"]["PersonalWorkspace"];
 const phase = ref<"login" | "waiting" | "opening" | "recover" | "ready" | "closing">("login");
 const note = ref("");
 const qualifyEnabled = ref(false);
+const accountCandidate = import.meta.env.VITE_YIJIE_ACCOUNT_CANDIDATE === "true";
 const binding = ref<"available" | "pending" | "done" | "failed">("available");
-const choices = ref<ReadonlyArray<{tenant_id: string; display_name: string}>>([]);
 const business = ref<HTMLElement | null>(null);
 const mounted = shallowRef<VueApp | null>(null);
 let generation = 0;
 let freshlyVerified = false;
 let logoutPending = false;
 
-async function openWorkspace(epoch: number, selected?: string) {
+async function openWorkspace(epoch: number) {
   phase.value = "opening";
-  const workspace = await invoke<Workspace>("personal_open_workspace", {selected: selected ?? null});
+  const workspace = await invoke<Workspace>("personal_open_workspace", {selected: null});
   if (epoch !== generation) return;
   if (!workspace.user_id || !workspace.tenant_id) throw Error("invalid workspace");
   bindPersonalWorkspace(workspace.user_id, workspace.tenant_id);
@@ -32,9 +32,9 @@ async function openWorkspace(epoch: number, selected?: string) {
   const pinia = createPinia();
   const permissions = usePermissionStore(pinia);
   await permissions.ensureInitialized();
+  if (epoch !== generation) return;
   if (permissions.phase === "tenant-selection-required") {
-    if (selected !== workspace.tenant_id) throw Error("selection required");
-    await permissions.selectTenant(selected);
+    await permissions.selectTenant(workspace.tenant_id);
   }
   if (!permissions.isReady || permissions.selectedTenantId !== workspace.tenant_id ||
       !permissions.hasCapability("task.create") || epoch !== generation) throw Error("workspace unavailable");
@@ -46,7 +46,7 @@ async function openWorkspace(epoch: number, selected?: string) {
 }
 
 async function begin() {
-  const epoch = ++generation; freshlyVerified = false; choices.value = [];
+  const epoch = ++generation; freshlyVerified = false;
   phase.value = "waiting"; note.value = "请在系统浏览器中验证手机号。";
   try {
     await invoke("personal_login");
@@ -55,21 +55,17 @@ async function begin() {
     await openWorkspace(epoch);
   } catch {
     if (epoch === generation) {
-      if (freshlyVerified) {
-        try {
-          const list = await invoke<{body:{tenants:{tenant_id:string;display_name:string}[]}}>("list_my_tenants");
-          if (epoch !== generation) return;
-          choices.value = list.body.tenants.length > 1 ? list.body.tenants : [];
-        } catch { /* recovery is still available */ }
-      }
       phase.value = freshlyVerified ? "recover" : "login";
       note.value = freshlyVerified ? "个人工作空间暂时无法打开。" : "登录尚未完成，请重新打开登录页。";
     }
   }
 }
-async function retryWorkspace(selected?: string) {
-  try { await openWorkspace(generation, selected); }
-  catch { phase.value = "recover"; note.value = "暂时无法打开个人工作空间。"; }
+async function retryWorkspace() {
+  const epoch = generation;
+  try { await openWorkspace(epoch); }
+  catch {
+    if (epoch === generation) { phase.value = "recover"; note.value = "暂时无法打开个人工作空间。"; }
+  }
 }
 async function cancel() {
   ++generation; freshlyVerified=false;
@@ -83,6 +79,9 @@ async function qualifyHost() {
   try { await invoke("personal_qualify_binding"); binding.value="done"; }
   catch { binding.value="failed"; }
 }
+watch([qualifyEnabled, phase], ([enabled, current]) => {
+  if (accountCandidate && enabled && current === "ready") void qualifyHost();
+}, { flush: "post" });
 async function logout() {
   if (logoutPending) return;
   logoutPending = true;
@@ -117,15 +116,14 @@ onBeforeUnmount(() => {
       <h1 id="personal-heading">登录易界</h1>
       <p role="status" aria-live="polite">{{ phase === "opening" ? "正在打开个人工作空间…" : note }}</p>
       <template v-if="phase === 'recover'">
-        <button v-for="item in choices" :key="item.tenant_id" type="button" @click="retryWorkspace(item.tenant_id)">{{ item.display_name }}</button>
-        <button v-if="!choices.length" type="button" @click="retryWorkspace()">重试打开工作空间</button>
+        <button type="button" @click="retryWorkspace()">重试打开工作空间</button>
       </template>
       <button v-if="phase === 'closing'" type="button" @click="logout">重试退出</button>
       <button v-if="phase !== 'opening' && phase !== 'closing'" type="button" @click="begin">重新打开登录页</button>
       <button v-if="phase === 'waiting' || phase === 'opening'" type="button" @click="cancel">取消</button>
     </section>
   </main>
-  <aside v-if="qualifyEnabled && phase === 'ready'" class="personal-qualify"><button type="button" :disabled="binding === 'pending' || binding === 'done'" @click="qualifyHost">验证 Host 绑定</button><span role="status">{{ binding === "done" ? "已确认绑定，未启动模型" : binding === "failed" ? "绑定未确认，可查询原操作" : "" }}</span></aside>
+  <aside v-if="qualifyEnabled && phase === 'ready'" class="personal-qualify"><button type="button" :disabled="binding === 'pending' || binding === 'done'" @click="qualifyHost">{{ accountCandidate ? "核验账号登录" : "验证 Host 绑定" }}</button><span role="status">{{ binding === "done" ? "核验完成" : binding === "failed" ? "核验未完成，可重试" : "" }}</span></aside>
   <div ref="business" v-show="phase === 'ready'" class="personal-business" />
 </template>
 <style scoped>

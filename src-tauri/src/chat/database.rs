@@ -58,6 +58,8 @@ mod deletion_recovery;
 #[path = "isolated_model_migration.rs"]
 #[cfg(target_os = "macos")]
 pub(crate) mod isolated_model_migration;
+#[cfg(all(test, target_os = "macos"))]
+mod account_migration_inventory;
 // Deleting a queued chat cancels its outbox but retains the historical queued
 // projection. Only a turn that never reached start_turn may stop blocking the
 // existing cleanup worker. create_session can have retries: it initializes an

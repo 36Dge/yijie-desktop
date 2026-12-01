@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the separately signed FEAT-178 account client; never launch the Demo."""
+"""Launch the signed local SMS account client with its operator-managed services."""
 import argparse
 import contextlib
 import fcntl
@@ -23,7 +23,7 @@ HOST=ROOT.parent/"yijie-agent-host"
 SPEC=importlib.util.spec_from_file_location("personal_infra",ROOT.parent/"yijie-infra/scripts/personal-local.py")
 infra=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(infra)
 BUILD=ROOT/".local/feat178"
-TARGET=BUILD/"cargo"
+CANDIDATE=ROOT/".local/feat179"
 
 @functools.lru_cache(maxsize=1)
 def model_runtime():
@@ -52,15 +52,17 @@ def expert_resources():
             return bundle,manifest
     return None
 
-def app_env():
+def app_env(build=BUILD):
     e=infra.env()
+    if build == CANDIDATE:
+        e["VITE_YIJIE_ACCOUNT_CANDIDATE"] = "true"
     e.update(VITE_YIJIE_ENV="local",VITE_YIJIE_LOGIN_PROFILE="phone_sms",VITE_YIJIE_CHAT_LOCAL_UI_ENABLED="true",
              VITE_YIJIE_AUTHORITATIVE_PERMISSION_UI_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
              YIJIE_DESKTOP_AUTH_ENVIRONMENT="local-integration",YIJIE_DESKTOP_OIDC_ISSUER=infra.ISSUER,
              YIJIE_DESKTOP_OIDC_CLIENT_ID="yijie-personal-desktop",YIJIE_DESKTOP_API_ORIGIN="https://localhost:19443",
              YIJIE_DESKTOP_LOCAL_CA_PEM_PATH=str(infra.STATE/"ca.pem"),
              YIJIE_DESKTOP_LOCAL_CA_SHA256=(infra.STATE/"ca.sha256").read_text().strip(),
-             CARGO_TARGET_DIR=str(TARGET))
+             CARGO_TARGET_DIR=str(build/"cargo"))
     for k,end in [("AUTHORIZATION_ENDPOINT","auth"),("TOKEN_ENDPOINT","token"),("JWKS_URI","certs"),("REVOCATION_ENDPOINT","revoke")]:
         e["YIJIE_DESKTOP_OIDC_"+k]=infra.ISSUER+"/protocol/openid-connect/"+end
     if model_runtime():
@@ -71,19 +73,22 @@ def app_env():
                  YIJIE_MARKET_WORKER_MANIFEST=str(resources[1]))
     return e
 
-def desktop_build():
-    e=app_env()
+def desktop_build(build=BUILD):
+    e=app_env(build)
     features=["--features","kimi-k31-pro-candidate"] if model_runtime() else []
     config=json.loads((ROOT/"src-tauri/tauri.personal-local.conf.json").read_text())
+    if build == CANDIDATE:
+        config["build"] = {"beforeBuildCommand": "pnpm exec vite build --outDir .local/feat179/frontend",
+                           "frontendDist": "../.local/feat179/frontend"}
     if resources:=expert_resources():
         config["bundle"]={"resources":{str(resources[0]):"skill-packages-experts"}}
     subprocess.run(["pnpm","exec","tauri","build","--debug","--bundles","app","--no-sign",*features,"--config",json.dumps(config)],cwd=ROOT,env=e,check=True)
-    bundle=TARGET/"debug/bundle/macos/易界账号验证.app"
+    bundle=build/"cargo/debug/bundle/macos/易界账号验证.app"
     if not bundle.is_dir(): raise infra.LocalError("独立账号 App 构建输出缺失。")
     return bundle
 
-def build_host():
-    p=HOST/".local/feat178/desktop-host";p.parent.mkdir(parents=True,exist_ok=True)
+def build_host(build=BUILD):
+    p=HOST/".local"/build.name/"desktop-host";p.parent.mkdir(parents=True,exist_ok=True)
     subprocess.run(["go","build","-trimpath","-o",str(p),"./cmd/desktop-host"],cwd=HOST,check=True)
     return p
 
@@ -160,8 +165,8 @@ def browser_trust():
 class SmsConfigurationCancelled(Exception):
     pass
 
-def configure(binary, *, rotate=False):
-    result=subprocess.run([binary,"configure" if rotate else "setup"],env=infra.env())
+def configure(binary, *, action="setup"):
+    result=subprocess.run([binary,action],env=infra.env())
     if result.returncode==2:raise SmsConfigurationCancelled("已取消短信配置，未发送短信。")
     result.check_returncode()
     # Use a fresh, noninteractive process, just as the next start would.
@@ -173,9 +178,23 @@ def sms_status(binary):
         raise infra.LocalError("短信工具无法静默读取登录钥匙串。解锁后可用 --authorize-sms 为当前构建授权。")
     return result
 
-def qualification_result(directory, run):
+def qualification_result(directory, run, *, account_login=False):
     if (directory/"timeout.json").is_file():
         return 7
+    if account_login:
+        try:
+            proof=json.loads((directory/"account-login.json").read_text())
+            if proof["run"] != run or proof["route"] != "/chat" or not all(
+                uuid.UUID(proof[key]).int for key in ("user_id","tenant_id")
+            ):
+                return 4
+            if type(proof["revision"]) is not int or type(proof["balance_hundredths"]) is not int:
+                return 4
+            return 0 if proof["revision"] >= 1 and (proof["revision"] != 1 or proof["balance_hundredths"] == 3000) else 5
+        except FileNotFoundError:
+            return 1
+        except (OSError, KeyError, TypeError, ValueError):
+            return 4
     if (directory/"opening-balance.json").is_file():
         return 5
     proof_file = directory/"binding.json"
@@ -200,40 +219,67 @@ def service(binary,args,e):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account-candidate", action="store_true", help="Use the isolated FEAT-179 account build")
     args=parser.add_mutually_exclusive_group()
+    args.add_argument("--renew-sms-budget", metavar="YYYY-MM", help="Allocate the configured cap for the named UTC month")
     for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
     os.umask(0o077)
-    if opts.status or opts.stop or opts.trust:
-        what="status" if opts.status else "stop" if opts.stop else "trust"
+    if opts.status or opts.trust:
+        what="status" if opts.status else "trust"
         subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/personal-local.py"),what],check=True);return
-    adapter=infra.BUILD/"personal-sms"
-    if opts.sms_status or opts.authorize_sms or opts.diagnose_sms:
+    if opts.renew_sms_budget and not opts.account_candidate:
+        parser.error("SMS allocations require --account-candidate")
+    if opts.account_candidate and not infra.STATE.is_dir() and not (opts.prepare or opts.configure):
+        raise infra.LocalError("账号服务尚未配置，请联系维护人员准备登录环境。")
+    if not infra.STATE.is_dir():
+        if opts.stop:
+            raise infra.LocalError("本机没有此账号环境。")
+        infra.prepare()
+    with (infra.STATE/"client.lock").open("a") as lock:
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: raise infra.LocalError("账号客户端正在使用此环境，请先正常退出。")
+        return run_locked(opts)
+
+def run_locked(opts):
+    if opts.stop:
+        infra.compose("stop","-t","-1")
+        return
+    build = CANDIDATE if opts.account_candidate else BUILD
+    if opts.account_candidate:
+        api, adapter = infra.build_account_candidate()
+    else:
         infra.build()
+        api, adapter = infra.BUILD/"personal-local", infra.BUILD/"personal-sms"
+    if opts.sms_status or opts.authorize_sms or opts.diagnose_sms:
         if opts.diagnose_sms:
             return subprocess.run([adapter,"diagnose"],env=infra.env()).returncode
         if opts.authorize_sms:
             result=subprocess.run([adapter,"authorize"],env=infra.env())
             if result.returncode:sys.exit(result.returncode)
         sys.exit(sms_status(adapter).returncode)
-    if not (opts.prepare or opts.build_only or opts.configure):
+    if not (opts.prepare or opts.build_only or opts.configure or opts.renew_sms_budget):
         desktop_identity()
     infra.prepare()
     if opts.build_only:
-        infra.build();build_host();desktop_build();return
+        build_host(build);desktop_build(build);return
     if opts.prepare:
-        infra.build();infra.db();infra.idp();return
-    infra.build();infra.db()
+        infra.db(api);infra.idp();return
+    infra.db(api)
     if opts.configure:
-        configure(adapter,rotate=True);return
+        configure(adapter,action="configure-open" if opts.account_candidate else "configure");return
+    if opts.renew_sms_budget:
+        subprocess.run([adapter,"renew-budget",opts.renew_sms_budget],env=infra.env(),check=True);return
     browser_trust()
     infra.idp()
     status=sms_status(adapter)
+    if status.returncode==4 and opts.account_candidate:
+        raise infra.LocalError("短信登录尚未配置，请联系维护人员配置账号服务。")
     if status.returncode==4:configure(adapter)
     else:status.check_returncode()
-    app=sign_desktop(desktop_build(),BUILD/"signed")
-    host=build_host()
+    app=sign_desktop(desktop_build(build),build/"signed")
+    host=build_host(build)
     runtime={}
     if not opts.qualify:
         try:runtime=runtime_paths()
@@ -243,34 +289,34 @@ def main():
     if opts.qualify:
         seconds = int(os.environ.get("FEAT178_QUALIFICATION_SECONDS", "900"))
         if not 1 <= seconds <= 3600:
-            parser.error("qualification timeout must be between 1 and 3600 seconds")
+            raise infra.LocalError("账号验证时限必须在 1 至 3600 秒之间。")
         receipt_dir.mkdir(mode=0o700,parents=True)
         print("本轮联通验证标识 "+run_id,flush=True)
-    with (infra.STATE/"client.lock").open("a") as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise infra.LocalError("账号验证客户端已运行。")
-        with service(infra.BUILD/"personal-local",["serve"],infra.env()) as api,service(adapter,["serve"],infra.env()) as sms:
-            infra.wait_url("https://localhost:19443/ready")
-            if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
-            while True:
-                with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
-                e=app_env();e.update(YIJIE_PERSONAL_HOST_BINARY=str(host),YIJIE_PERSONAL_HOST_SHA256=host_digest)
-                e.update(runtime)
-                if opts.qualify:
-                    e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
-                             YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
-                code=run_account_app(app,e)
-                if opts.qualify:
-                    if code not in (0,87):
-                        return 8  # cause unknown until diagnosed
-                    break
-                if code!=87:
-                    if code:raise infra.LocalError("账号客户端异常退出。")
-                    break
-        if opts.qualify:
-            # Both child services have completed their normal shutdown here.
-            infra.plain(receipt_dir/"normal-exit.json",json.dumps({"run":run_id,"normal_exit":True,"exit_code":code})+"\n")
-            return qualification_result(receipt_dir,run_id)
+    sms_action = "serve-open" if opts.account_candidate else "serve"
+    with service(api,["serve"],infra.env()) as api,service(adapter,[sms_action],infra.env()) as sms:
+        infra.wait_url("https://localhost:19443/ready")
+        if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
+        while True:
+            with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
+            e=app_env(build);e.update(YIJIE_PERSONAL_HOST_BINARY=str(host),YIJIE_PERSONAL_HOST_SHA256=host_digest)
+            e.update(runtime)
+            if opts.qualify:
+                e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
+                         YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
+                if opts.account_candidate:
+                    e["YIJIE_ACCOUNT_OBSERVE_LOGIN"] = "true"
+            code=run_account_app(app,e)
+            if opts.qualify:
+                if code not in (0,87):
+                    return 8  # cause unknown until diagnosed
+                break
+            if code!=87:
+                if code:raise infra.LocalError("账号客户端异常退出。")
+                break
+    if opts.qualify:
+        # Both child services have completed their normal shutdown here.
+        infra.plain(receipt_dir/"normal-exit.json",json.dumps({"run":run_id,"normal_exit":True,"exit_code":code})+"\n")
+        return qualification_result(receipt_dir,run_id,account_login=opts.account_candidate)
 
 if __name__=="__main__":
     try:sys.exit(main())

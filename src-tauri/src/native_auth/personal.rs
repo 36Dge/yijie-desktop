@@ -263,10 +263,14 @@ impl NativeAuthRuntime {
             .and_then(|v| v.as_array())
             .ok_or(NativeAuthError::ResponseRejected)?;
         let personal = workspace.tenant_id.to_string();
-        if !list
-            .iter()
-            .any(|v| v.get("tenant_id").and_then(|id| id.as_str()) == Some(personal.as_str()))
-            || list.len() != 1 && selected != Some(workspace.tenant_id)
+        if selected.is_some_and(|tenant| tenant != workspace.tenant_id)
+            || list
+                .iter()
+                .filter(|v| {
+                    v.get("tenant_id").and_then(|id| id.as_str()) == Some(personal.as_str())
+                })
+                .count()
+                != 1
         {
             return Err(NativeAuthError::InvalidTenant);
         }

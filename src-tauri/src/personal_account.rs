@@ -129,6 +129,21 @@ pub(crate) async fn personal_qualify_binding(
     let revision = balance["revision"]
         .as_i64()
         .ok_or(NativeAuthError::ResponseRejected)?;
+    if std::env::var("YIJIE_ACCOUNT_OBSERVE_LOGIN").as_deref() == Ok("true") {
+        if auth.personal_current().await? != ws {
+            return Err(NativeAuthError::SignedOut.into());
+        }
+        // This local operator receipt stays in the protected run directory.
+        // A returning account can have a later revision and a different balance.
+        write_qualification_receipt(
+            &receipt_dir.join("account-login.json"),
+            &serde_json::json!({"run":run,"route":"/chat","user_id":ws.user_id,
+                "tenant_id":ws.tenant_id,"revision":revision,"balance_hundredths":opening_balance}),
+        )?;
+        app.state::<crate::chat::exit_owner::ExitOwner>()
+            .request(app.clone());
+        return Ok(());
+    }
     if opening_balance != 3000 || revision != 1 {
         write_qualification_receipt(
             &receipt_dir.join("opening-balance.json"),

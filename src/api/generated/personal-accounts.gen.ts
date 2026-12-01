@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Open the authenticated user's personal workspace
-         * @description No body or tenant hint. Atomically creates the user, personal membership, ledger and exactly one 3000-hundredths signup posting. Repeated calls return the original identity; suspended or inconsistent mappings are not repaired.
+         * @description No body or tenant hint. Atomically creates the user, personal membership, ledger and exactly one 3000-hundredths signup posting. Repeated calls return the original identity; suspended or inconsistent mappings require recovery. An existing account selects its verified personal workspace even when it has other memberships. Versioned default grants preserve explicit revocations and disabled accounts.
          */
         post: operations["openPersonalWorkspace"];
         delete?: never;
@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Admit a new or repeated conversation send
-         * @description Checks membership, capability and creator before any balance is disclosed. Locks the account against settlement. A matching past intent is resolved before checking the current balance. On a fresh intent only a positive settled balance permits admission. First task, admission and audit commit together. No amount is reserved. This reply proves admission only.
+         * @description Checks membership, capability and creator before any balance is disclosed. Locks the account against settlement. A matching past intent is resolved before checking the current balance. On a fresh intent only a positive settled balance permits admission. First task, admission and audit commit together. A continuation may also use a committed historical conversation-to-task binding owned by this user in this tenant. Importing a binding creates no admission or dispatch. An unavailable cutover returns unavailable before any new admission. No amount is reserved. This reply proves admission only.
          */
         post: operations["admitPersonalSend"];
         delete?: never;
@@ -84,10 +84,133 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/credits/postings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List private ledger postings
+         * @description The account book contains spendable postings in descending account revision. Imported history uses its own source revisions and is visible only after cutover. Source rows do not affect balance a second time. A cursor is bound to the reader, tenant, book, cutover generation and first-page high watermark. The final page omits next_cursor.
+         */
+        get: operations["listPersonalCreditPostings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credits/postings/{posting_id}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read recorded pricing details for one posting
+         * @description Returns only pricing facts traceable to this revision. An unrecorded or partial original breakdown is identified explicitly. Page order is stable within the posting. Another account cannot resolve its identifier.
+         */
+        get: operations["listPersonalCreditPostingLines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/conversation-history/{conversation_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve an imported conversation
+         * @description Resolves a committed historical mapping to the private task owned by the caller. Opening it grants read access under the current resource permissions. A separate normal admission is required for each new send.
+         */
+        get: operations["readPersonalHistoryBinding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/conversation-history/{conversation_ref}/threads/{thread_id}/turns/{turn_id}/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the credits for one imported turn
+         * @description The conversation, source thread and turn must all match one committed binding for this account. Use the mapped root and its recorded points with the current account balance. Pending and settled zero remain distinct.
+         */
+        get: operations["readPersonalHistoryTurnCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        HistoricalTaskBinding: {
+            /** Format: uuid */
+            conversation_ref: string;
+            /** Format: uuid */
+            task_id: string;
+        };
+        CreditPostingPage: {
+            items: components["schemas"]["PersonalCreditPosting"][];
+            next_cursor?: string;
+        };
+        PersonalCreditPosting: {
+            /** Format: uuid */
+            posting_id: string;
+            /** Format: int64 */
+            revision: number;
+            /** @enum {string} */
+            kind: "initial_grant" | "signup_award" | "turn_charge" | "adjustment" | "migration_transfer" | "other";
+            /** Format: int64 */
+            delta_hundredths: number;
+            /**
+             * Format: date-time
+             * @description Original posting time, omitted if the source did not record it.
+             */
+            recorded_at?: string;
+        };
+        CreditPostingLinePage: {
+            /**
+             * @description Completeness of the original evidence for this posting, independent of pagination.
+             * @enum {string}
+             */
+            coverage: "complete" | "partial" | "unrecorded";
+            items: components["schemas"]["PersonalPricingLine"][];
+            next_cursor?: string;
+        };
+        PersonalPricingLine: {
+            tariff: string;
+            meter: string;
+            /** Format: int64 */
+            quantity: number;
+            /** Format: int64 */
+            unit_nano_cny: number;
+            basis: string;
+        };
         PersonalWorkspace: {
             /** Format: uuid */
             user_id: string;
@@ -133,8 +256,70 @@ export interface components {
             revision?: number;
         };
     };
-    responses: never;
-    parameters: never;
+    responses: {
+        /** @description Invalid request or cursor. */
+        InvalidInput: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description An authenticated account is required. */
+        Unauthenticated: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Current membership or capability is insufficient. */
+        AccessDenied: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The requested object is unavailable to this account. */
+        MissingResource: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The service or cutover state is temporarily unavailable. */
+        Unavailable: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+    };
+    parameters: {
+        /** @description Requested personal tenant, checked against live membership. */
+        PersonalTenant: string;
+        /** @description The target ledger or the original imported journal. */
+        LedgerBook: "account" | "imported";
+        PageSize: number;
+        PageCursor: string;
+        PostingId: string;
+        ConversationRef: string;
+        ThreadId: string;
+        TurnId: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -490,6 +675,138 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listPersonalCreditPostings: {
+        parameters: {
+            query?: {
+                /** @description The target ledger or the original imported journal. */
+                book?: components["parameters"]["LedgerBook"];
+                limit?: components["parameters"]["PageSize"];
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List private ledger postings. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditPostingPage"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            404: components["responses"]["MissingResource"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listPersonalCreditPostingLines: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["PageSize"];
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path: {
+                posting_id: components["parameters"]["PostingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read recorded pricing details for one posting. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditPostingLinePage"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            404: components["responses"]["MissingResource"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    readPersonalHistoryBinding: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path: {
+                conversation_ref: components["parameters"]["ConversationRef"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolve an imported conversation. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoricalTaskBinding"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            404: components["responses"]["MissingResource"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    readPersonalHistoryTurnCredits: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path: {
+                conversation_ref: components["parameters"]["ConversationRef"];
+                thread_id: components["parameters"]["ThreadId"];
+                turn_id: components["parameters"]["TurnId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read the credits for one imported turn. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditSnapshot"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            404: components["responses"]["MissingResource"];
+            503: components["responses"]["Unavailable"];
         };
     };
 }
