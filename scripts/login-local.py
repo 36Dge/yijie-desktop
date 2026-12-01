@@ -127,6 +127,22 @@ def sms_status(binary):
         raise infra.LocalError("短信工具无法静默读取登录钥匙串。解锁后可用 --authorize-sms 为当前构建授权。")
     return result
 
+def qualification_result(directory, run):
+    if (directory/"timeout.json").is_file():
+        return 7
+    if (directory/"opening-balance.json").is_file():
+        return 5
+    proof_file = directory/"binding.json"
+    if not proof_file.is_file():
+        return 1
+    try:
+        proof = json.loads(proof_file.read_text())
+    except (ValueError, OSError):
+        return 4
+    expected = dict(run=run, route="/chat", fresh_sms=True, workspace=True, protected_storage=True,
+                    balance_hundredths=3000, host_bound=True, native_turn_started=False)
+    return 0 if proof == expected else 6
+
 @contextlib.contextmanager
 def service(binary,args,e):
     process=subprocess.Popen([str(binary),*args],env=e)
@@ -179,6 +195,9 @@ def main():
     run_id = str(uuid.UUID(os.environ["FEAT178_QUALIFICATION_RUN_ID"])) if opts.qualify and "FEAT178_QUALIFICATION_RUN_ID" in os.environ else str(uuid.uuid4())
     receipt_dir=infra.STATE/"qualification"/run_id
     if opts.qualify:
+        seconds = int(os.environ.get("FEAT178_QUALIFICATION_SECONDS", "900"))
+        if not 1 <= seconds <= 3600:
+            parser.error("qualification timeout must be between 1 and 3600 seconds")
         receipt_dir.mkdir(mode=0o700,parents=True)
         print("本轮联通验证标识 "+run_id,flush=True)
     with (infra.STATE/"client.lock").open("a") as lock:
@@ -191,20 +210,21 @@ def main():
                 with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
                 e=app_env();e.update(YIJIE_PERSONAL_HOST_BINARY=str(host),YIJIE_PERSONAL_HOST_SHA256=host_digest)
                 e.update(runtime)
-                if opts.qualify:e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id)
+                if opts.qualify:
+                    e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
+                             YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
                 code=run_account_app(app,e)
-                if opts.qualify and (receipt_dir/"binding.json").is_file() and code in (0,87):
-                    proof=json.loads((receipt_dir/"binding.json").read_text())
-                    if proof!={"run":run_id,"route":"/chat","fresh_sms":True,"workspace":True,"protected_storage":True,"balance_hundredths":3000,"host_bound":True,"native_turn_started":False}:
-                        raise infra.LocalError("本轮 Host / Native 证据不匹配。")
-                    infra.plain(receipt_dir/"normal-exit.json",json.dumps({"run":run_id,"normal_exit":True,"exit_code":code})+"\n")
+                if opts.qualify:
+                    if code not in (0,87):
+                        return 8  # cause unknown until diagnosed
                     break
                 if code!=87:
                     if code:raise infra.LocalError("账号客户端异常退出。")
-                    if opts.qualify:
-                        print("账号客户端已正常关闭，本轮尚未完成登录后的 Host 绑定验证。",file=sys.stderr)
-                        return 1
                     break
+        if opts.qualify:
+            # Both child services have completed their normal shutdown here.
+            infra.plain(receipt_dir/"normal-exit.json",json.dumps({"run":run_id,"normal_exit":True,"exit_code":code})+"\n")
+            return qualification_result(receipt_dir,run_id)
 
 if __name__=="__main__":
     try:sys.exit(main())

@@ -69,6 +69,7 @@ pub(crate) async fn personal_qualify_binding(
     auth: State<'_, NativeAuthRuntime>,
 ) -> Result<(), CommandError> {
     directory(&app)?;
+    let (run, receipt_dir) = qualification_directory(&app)?;
     let page = app
         .get_webview_window("main")
         .ok_or(NativeAuthError::InvalidConfiguration)?;
@@ -86,22 +87,52 @@ pub(crate) async fn personal_qualify_binding(
         .await
         .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
     let balance = auth.personal_balance(None).await?;
-    if balance.get("balance_hundredths").and_then(|n| n.as_i64()) != Some(3000)
-        || balance.get("revision").and_then(|n| n.as_i64()) != Some(1)
-    {
+    let opening_balance = balance["balance_hundredths"]
+        .as_i64()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    let revision = balance["revision"]
+        .as_i64()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    if opening_balance != 3000 || revision != 1 {
+        write_qualification_receipt(
+            &receipt_dir.join("opening-balance.json"),
+            &serde_json::json!({
+                "run":run, "balance_hundredths":opening_balance, "revision":revision
+            }),
+        )?;
         return Err(NativeAuthError::ResponseRejected.into());
     }
     auth.qualify_personal_binding().await?;
+    let receipt = serde_json::json!({"run":run,"route":"/chat","fresh_sms":true,"workspace":true,"protected_storage":true,"balance_hundredths":opening_balance,"host_bound":true,"native_turn_started":false});
+    write_qualification_receipt(&receipt_dir.join("binding.json"), &receipt)?;
+    Ok(())
+}
+
+fn qualification_directory(app: &AppHandle) -> Result<(Uuid, PathBuf), NativeAuthError> {
+    if app.config().identifier != "ai.yijie.feat178.desktop"
+        || !personal::requested()
+        || std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() != Ok("true")
+    {
+        return Err(NativeAuthError::InvalidConfiguration);
+    }
     let run = std::env::var("YIJIE_PERSONAL_RUN")
         .ok()
         .and_then(|v| Uuid::parse_str(&v).ok())
         .ok_or(NativeAuthError::InvalidConfiguration)?;
     let home =
         std::env::var_os("YIJIE_PERSONAL_HOME").ok_or(NativeAuthError::InvalidConfiguration)?;
-    let target = std::path::PathBuf::from(home)
-        .join("qualification")
-        .join(run.to_string())
-        .join("binding.json");
+    Ok((
+        run,
+        PathBuf::from(home)
+            .join("qualification")
+            .join(run.to_string()),
+    ))
+}
+
+fn write_qualification_receipt(
+    target: &std::path::Path,
+    value: &serde_json::Value,
+) -> Result<(), NativeAuthError> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
@@ -111,10 +142,36 @@ pub(crate) async fn personal_qualify_binding(
         .custom_flags(libc::O_NOFOLLOW)
         .open(target)
         .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
-    let receipt = serde_json::json!({"run":run,"route":"/chat","fresh_sms":true,"workspace":true,"protected_storage":true,"balance_hundredths":3000,"host_bound":true,"native_turn_started":false});
-    f.write_all(receipt.to_string().as_bytes())
+    f.write_all(value.to_string().as_bytes())
         .and_then(|_| f.sync_all())
         .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
+    Ok(())
+}
+
+/// Only the dedicated qualification launch has a deadline. Use the same
+/// orderly shutdown as the user's Quit action, including Host cleanup.
+pub(crate) fn start_qualification_deadline(app: &AppHandle) -> Result<(), std::io::Error> {
+    if std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() != Ok("true") {
+        return Ok(());
+    }
+    let (run, dir) = qualification_directory(app).map_err(std::io::Error::other)?;
+    let seconds: u64 = std::env::var("YIJIE_PERSONAL_QUALIFY_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|s| (1..=3600).contains(s))
+        .ok_or_else(|| std::io::Error::other("invalid qualification deadline"))?;
+    let started = serde_json::json!({"run":run,"seconds":seconds});
+    write_qualification_receipt(&dir.join("started.json"), &started)
+        .map_err(std::io::Error::other)?;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+        if write_qualification_receipt(&dir.join("timeout.json"), &started).is_err() {
+            eprintln!("Qualification deadline receipt unavailable");
+        }
+        app.state::<crate::chat::exit_owner::ExitOwner>()
+            .request(app.clone());
+    });
     Ok(())
 }
 #[tauri::command]

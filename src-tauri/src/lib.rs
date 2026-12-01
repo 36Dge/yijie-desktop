@@ -394,6 +394,7 @@ pub fn run() {
             if account {
                 #[cfg(target_os = "macos")]
                 chat::exit_owner::install_system_quit(app.handle())?;
+                personal_account::start_qualification_deadline(app.handle())?;
                 return Ok(());
             }
             app.manage(ChatRuntime::from_environment(
