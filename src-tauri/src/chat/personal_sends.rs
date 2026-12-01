@@ -824,9 +824,35 @@ mod tests {
             first.personal_dispatch_id(second.send_id).unwrap(),
             second.send_id
         );
+        use crate::chat::database::DraftTarget;
+        use crate::chat::schedules::generated::SavePlanRequest;
+        let now = chrono::Utc::now().timestamp();
+        let attachment = crate::chat::attachment::prepare_bytes(
+            "account-note.txt".into(),
+            b"ordinary private draft".to_vec(),
+            now,
+        )
+        .unwrap();
+        first
+            .store_attachment(attachment, DraftTarget::New)
+            .unwrap();
+        let plan: SavePlanRequest = serde_json::from_value(serde_json::json!({
+            "request_id":Uuid::now_v7(), "definition":{
+                "name":"账户计划", "content":"账户内的普通计划", "rule":{
+                    "frequency":"daily", "time_zone":"Asia/Shanghai", "local_time":"09:00"
+                }, "target":{"mode":"new_chat_each_run"}
+            }
+        })).unwrap();
+        let saved = first.save_schedule(plan, now).unwrap();
         drop(first);
 
-        let other = open(b, 20);
+        let mut other = open(b, 20);
+        assert!(other
+            .list_ready_attachments(DraftTarget::New)
+            .unwrap()
+            .is_empty());
+        assert!(other.list_schedules().unwrap().is_empty());
+        assert!(other.read_schedule(&saved.plan_id).is_err());
         assert!(matches!(
             other.session_summary(session),
             Err(ChatError::NotFound)
@@ -840,7 +866,22 @@ mod tests {
             0
         );
         drop(other);
-        let reopened = open(a, 10);
+        let mut reopened = open(a, 10);
+        assert_eq!(
+            reopened
+                .list_ready_attachments(DraftTarget::New)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            reopened
+                .read_schedule(&saved.plan_id)
+                .unwrap()
+                .definition
+                .name,
+            "账户计划"
+        );
         assert_eq!(
             reopened.personal_turn_send(session, turn).unwrap(),
             initial.send_id
