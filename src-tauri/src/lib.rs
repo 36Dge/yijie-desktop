@@ -481,6 +481,7 @@ pub fn run() {
         chat::personal_sends::personal_schedule_refusals,
         chat::personal_sends::personal_take_expert_refusal,
         personal_account::personal_read_balance,
+        personal_account::personal_read_credit_history,
         chat::personal_sends::personal_submit_turn,
         personal_account::personal_logout,
         native_auth_login,
@@ -713,6 +714,9 @@ pub fn run() {
                     app.state::<chat::exit_owner::ExitOwner>()
                         .request(app.clone());
                 }
+            }
+            if matches!(&event, tauri::RunEvent::Exit) {
+                personal_account::release_rehearsal_keys(app);
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 let owner = app.state::<chat::exit_owner::ExitOwner>();

@@ -4,9 +4,26 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+pub(crate) fn ledger_rehearsal_run() -> Option<Uuid> {
+    if !personal::requested()
+        || std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() != Ok("true")
+        || std::env::var("YIJIE_ACCOUNT_LEDGER_REHEARSAL").as_deref() != Ok("true")
+    {
+        return None;
+    }
+    Uuid::parse_str(&std::env::var("YIJIE_PERSONAL_RUN").ok()?)
+        .ok()
+        .filter(|id| !id.is_nil())
+}
+struct RehearsalWorkspace(personal::Workspace);
+
 fn directory(app: &AppHandle) -> Result<PathBuf, CommandError> {
     if !personal::requested() || app.config().identifier != "ai.yijie.feat178.desktop" {
         return Err(NativeAuthError::Disabled.into());
+    }
+    if ledger_rehearsal_run().is_some() {
+        let (_, dir) = qualification_directory(app)?;
+        return Ok(dir.join("native"));
     }
     app.path()
         .app_data_dir()
@@ -40,6 +57,9 @@ pub(crate) async fn personal_open_workspace(
 ) -> Result<personal::Workspace, CommandError> {
     let folder = directory(&app)?;
     let ws = auth.personal_workspace(selected).await?;
+    if ledger_rehearsal_run().is_some() {
+        app.manage(RehearsalWorkspace(ws));
+    }
     tokio::task::spawn_blocking(move || personal::bind_host(ws))
         .await
         .map_err(|_| NativeAuthError::InvalidConfiguration)??;
@@ -103,7 +123,8 @@ pub(crate) async fn personal_open_workspace(
 pub(crate) async fn personal_qualify_binding(
     app: AppHandle,
     auth: State<'_, NativeAuthRuntime>,
-) -> Result<(), CommandError> {
+    rendered_posting_id: Option<Uuid>,
+) -> Result<Option<&'static str>, CommandError> {
     directory(&app)?;
     let (run, receipt_dir) = qualification_directory(&app)?;
     let page = app
@@ -118,6 +139,30 @@ pub(crate) async fn personal_qualify_binding(
         return Err(NativeAuthError::ResponseRejected.into());
     }
     let ws = auth.personal_current().await?;
+    if let Some(posting) = rendered_posting_id {
+        if ledger_rehearsal_run() != Some(run)
+            || !receipt_dir.join("ledger-readback.json").is_file()
+        {
+            return Err(NativeAuthError::InvalidConfiguration.into());
+        }
+        let book = auth
+            .personal_credit_history(Some("account"), None, None)
+            .await?;
+        let head = book["items"]
+            .as_array()
+            .and_then(|rows| rows.first())
+            .ok_or(NativeAuthError::ResponseRejected)?;
+        if head["posting_id"] != posting.to_string() || head["kind"] != "migration_transfer" {
+            return Err(NativeAuthError::ResponseRejected.into());
+        }
+        write_qualification_receipt(
+            &receipt_dir.join("ledger-rendered.json"),
+            &serde_json::json!({"run":run,"visible_transfer":true}),
+        )?;
+        app.state::<crate::chat::exit_owner::ExitOwner>()
+            .request(app.clone());
+        return Ok(None);
+    }
     app.state::<ChatRuntime>()
         .verify_personal_storage(ws)
         .await
@@ -129,6 +174,10 @@ pub(crate) async fn personal_qualify_binding(
     let revision = balance["revision"]
         .as_i64()
         .ok_or(NativeAuthError::ResponseRejected)?;
+    if ledger_rehearsal_run() == Some(run) {
+        observe_ledger_transition(&auth, ws, run, &receipt_dir, opening_balance, revision).await?;
+        return Ok(Some("ledger_ready"));
+    }
     if std::env::var("YIJIE_ACCOUNT_OBSERVE_LOGIN").as_deref() == Ok("true") {
         if auth.personal_current().await? != ws {
             return Err(NativeAuthError::SignedOut.into());
@@ -142,7 +191,7 @@ pub(crate) async fn personal_qualify_binding(
         )?;
         app.state::<crate::chat::exit_owner::ExitOwner>()
             .request(app.clone());
-        return Ok(());
+        return Ok(None);
     }
     if opening_balance != 3000 || revision != 1 {
         write_qualification_receipt(
@@ -156,7 +205,131 @@ pub(crate) async fn personal_qualify_binding(
     auth.qualify_personal_binding().await?;
     let receipt = serde_json::json!({"run":run,"route":"/chat","fresh_sms":true,"workspace":true,"protected_storage":true,"balance_hundredths":opening_balance,"host_bound":true,"native_turn_started":false});
     write_qualification_receipt(&receipt_dir.join("binding.json"), &receipt)?;
+    Ok(None)
+}
+
+async fn wait_for_ledger_event(
+    dir: &std::path::Path,
+    name: &str,
+    run: Uuid,
+) -> Result<serde_json::Value, NativeAuthError> {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let path = dir.join(name);
+    while std::time::Instant::now() < limit {
+        if dir.join("ledger-error.json").exists() {
+            return Err(NativeAuthError::ResponseRejected);
+        }
+        if let Ok(data) = tokio::fs::read(&path).await {
+            if data.len() > 4096 {
+                return Err(NativeAuthError::ResponseRejected);
+            }
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) {
+                if v["run"].as_str() != Some(run.to_string().as_str()) {
+                    return Err(NativeAuthError::ResponseRejected);
+                }
+                return Ok(v);
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Err(NativeAuthError::TransportFailed)
+}
+
+async fn observe_ledger_transition(
+    auth: &NativeAuthRuntime,
+    ws: personal::Workspace,
+    run: Uuid,
+    dir: &std::path::Path,
+    balance: i64,
+    revision: i64,
+) -> Result<(), NativeAuthError> {
+    let make_proof = |amount: i64, rev: i64, rows: usize| {
+        serde_json::json!({"run":run,"route":"/chat","user_id":ws.user_id,
+        "tenant_id":ws.tenant_id,"balance_hundredths":amount,"revision":rev,"imported_rows":rows})
+    };
+    let first = auth
+        .personal_credit_history(Some("imported"), None, None)
+        .await?;
+    let items = first["items"]
+        .as_array()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    write_qualification_receipt(
+        &dir.join("ledger-initial.json"),
+        &make_proof(balance, revision, items.len()),
+    )?;
+    wait_for_ledger_event(dir, "ledger-staged.json", run).await?;
+    let staged = auth.personal_balance(None).await?;
+    let page = auth
+        .personal_credit_history(Some("imported"), None, None)
+        .await?;
+    let amount = staged["balance_hundredths"]
+        .as_i64()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    let rev = staged["revision"]
+        .as_i64()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    let count = page["items"]
+        .as_array()
+        .ok_or(NativeAuthError::ResponseRejected)?
+        .len();
+    write_qualification_receipt(
+        &dir.join("ledger-stage-read.json"),
+        &make_proof(amount, rev, count),
+    )?;
+    let published = wait_for_ledger_event(dir, "ledger-published.json", run).await?;
+    let final_balance = auth.personal_balance(None).await?;
+    let account = auth
+        .personal_credit_history(Some("account"), None, None)
+        .await?;
+    let imported = auth
+        .personal_credit_history(Some("imported"), None, None)
+        .await?;
+    let entries = account["items"]
+        .as_array()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    let archived = imported["items"]
+        .as_array()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    let head = entries.first().ok_or(NativeAuthError::ResponseRejected)?;
+    let net = published["source_net"]
+        .as_i64()
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    let expected = balance
+        .checked_add(net)
+        .ok_or(NativeAuthError::ResponseRejected)?;
+    if head["kind"] != "migration_transfer"
+        || head["delta_hundredths"] != net
+        || archived.is_empty()
+        || final_balance["balance_hundredths"] != expected
+        || final_balance["revision"] != published["published_revision"]
+        || auth.personal_current().await? != ws
+    {
+        return Err(NativeAuthError::ResponseRejected);
+    }
+    write_qualification_receipt(
+        &dir.join("ledger-readback.json"),
+        &serde_json::json!({"run":run,"route":"/chat","balance_hundredths":expected,
+        "revision":final_balance["revision"],"imported_first_page":archived.len(),"latest_posting":"migration_transfer"}),
+    )?;
     Ok(())
+}
+
+pub(crate) fn release_rehearsal_keys(app: &AppHandle) {
+    let Some(run) = ledger_rehearsal_run() else {
+        return;
+    };
+    let Ok((_, dir)) = qualification_directory(app) else {
+        return;
+    };
+    if let Some(ws) = app.try_state::<RehearsalWorkspace>() {
+        if crate::chat::release_rehearsal_keys(ws.0).is_err() {
+            return;
+        }
+    }
+    let _ = write_qualification_receipt(
+        &dir.join("ledger-keys-released.json"),
+        &serde_json::json!({"run":run,"released":true}),
+    );
 }
 
 fn qualification_directory(app: &AppHandle) -> Result<(Uuid, PathBuf), NativeAuthError> {
@@ -229,6 +402,19 @@ pub(crate) fn start_qualification_deadline(app: &AppHandle) -> Result<(), std::i
 pub(crate) fn personal_qualification_enabled(app: AppHandle) -> bool {
     directory(&app).is_ok()
         && std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() == Ok("true")
+}
+#[tauri::command]
+pub(crate) async fn personal_read_credit_history(
+    app: AppHandle,
+    auth: State<'_, NativeAuthRuntime>,
+    book: Option<String>,
+    posting_id: Option<Uuid>,
+    cursor: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    directory(&app)?;
+    auth.personal_credit_history(book.as_deref(), posting_id, cursor.as_deref())
+        .await
+        .map_err(Into::into)
 }
 #[tauri::command]
 pub(crate) async fn personal_read_balance(

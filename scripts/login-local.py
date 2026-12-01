@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -112,10 +113,10 @@ def runtime_paths():
     return dict(YIJIE_PERSONAL_RUNTIME_BINARY=str(root/"codex"),YIJIE_PERSONAL_RUNTIME_MANIFEST=str(root/"runtime-manifest.json"),
                 YIJIE_PERSONAL_MODEL_KEY_FILE=str(HOST/".local/secrets/minimax-api-key"))
 
-def host_identity(user,tenant):
+def host_identity(user,tenant,operator_root=None):
     installation=uuid.UUID(json.loads((infra.STATE/"installation.json").read_text())["id"])
     key=str(uuid.uuid5(installation,f"account-host/{user}/{tenant}"))
-    base=infra.STATE/"host-identities";base.mkdir(mode=0o700,exist_ok=True)
+    base=(operator_root or infra.STATE)/"host-identities";base.mkdir(mode=0o700,exist_ok=True)
     dest=base/key;dest.mkdir(mode=0o700,exist_ok=True)
     if dest.is_symlink() or dest.stat().st_uid != os.getuid() or dest.stat().st_mode & 0o077:
         raise infra.LocalError("账号 Host 的专属凭据目录不可用。")
@@ -136,7 +137,7 @@ def issue_leaf(key,dest):
                  "-set_serial","0x"+secrets.token_hex(15),"-days","1","-sha256","-extfile",dest/"client.ext","-out",dest/"host.pem"])
     (dest/"host.csr").unlink();(dest/"client.ext").unlink()
 
-def run_account_app(app,env):
+def run_account_app(app,env,operator_root=None):
     # Only the owned native client inherits the socket. It requests its leaf
     # after the API has authenticated the workspace and returned both UUIDs.
     operator,client=socket.socketpair()
@@ -152,7 +153,7 @@ def run_account_app(app,env):
                         if set(data)!={"user_id","tenant_id"}:raise ValueError
                         user,tenant=(uuid.UUID(data[name]) for name in ("user_id","tenant_id"))
                         if not user.int or not tenant.int:raise ValueError
-                        instance=host_identity(user,tenant)
+                        instance=host_identity(user,tenant,operator_root)
                         channel.write((instance+"\n").encode())
                     except (ValueError,OSError,infra.LocalError,subprocess.CalledProcessError):
                         with contextlib.suppress(OSError):channel.write(b"unavailable\n")
@@ -209,8 +210,8 @@ def qualification_result(directory, run, *, account_login=False):
     return 0 if proof == expected else 6
 
 @contextlib.contextmanager
-def service(binary,args,e):
-    process=subprocess.Popen([str(binary),*args],env=e)
+def service(binary,args,e,*,cwd=None):
+    process=subprocess.Popen([str(binary),*args],env=e,cwd=cwd)
     try:yield process
     finally:
         if process.poll() is None:process.terminate()
@@ -221,11 +222,15 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--account-candidate", action="store_true", help="Use the isolated FEAT-179 account build")
     args=parser.add_mutually_exclusive_group()
+    args.add_argument("--qualify-ledger",nargs=2,type=uuid.UUID,metavar=("RECEIVER_LOGIN","OPERATOR_PROOF"),help="Observe an isolated source-ledger transfer through the signed account client")
     args.add_argument("--renew-sms-budget", metavar="YYYY-MM", help="Allocate the configured cap for the named UTC month")
     for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
     os.umask(0o077)
+    if opts.qualify_ledger:
+        if not opts.account_candidate: parser.error("--qualify-ledger requires --account-candidate")
+        opts.qualify=True
     if opts.status or opts.trust:
         what="status" if opts.status else "trust"
         subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/personal-local.py"),what],check=True);return
@@ -266,7 +271,11 @@ def run_locked(opts):
         build_host(build);desktop_build(build);return
     if opts.prepare:
         infra.db(api);infra.idp();return
-    infra.db(api)
+    if opts.qualify_ledger:
+        # The SMS identity DB stays in place; the API migrates a fresh rehearsal schema.
+        infra.check_database_identity("account-db","yijie_personal","yijie_personal_178")
+    else:
+        infra.db(api)
     if opts.configure:
         configure(adapter,action="configure-open" if opts.account_candidate else "configure");return
     if opts.renew_sms_budget:
@@ -293,7 +302,11 @@ def run_locked(opts):
         receipt_dir.mkdir(mode=0o700,parents=True)
         print("本轮联通验证标识 "+run_id,flush=True)
     sms_action = "serve-open" if opts.account_candidate else "serve"
-    with service(api,["serve"],infra.env()) as api,service(adapter,[sms_action],infra.env()) as sms:
+    api_args=["serve"]
+    if opts.qualify_ledger:
+        api_args=["serve-ledger-rehearsal",run_id,*(str(x) for x in opts.qualify_ledger)]
+        (receipt_dir/"native").mkdir(mode=0o700)
+    with service(api,api_args,infra.env(),cwd=API if opts.qualify_ledger else None) as api,service(adapter,[sms_action],infra.env()) as sms:
         infra.wait_url("https://localhost:19443/ready")
         if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
         while True:
@@ -305,7 +318,8 @@ def run_locked(opts):
                          YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
                 if opts.account_candidate:
                     e["YIJIE_ACCOUNT_OBSERVE_LOGIN"] = "true"
-            code=run_account_app(app,e)
+            if opts.qualify_ledger: e["YIJIE_ACCOUNT_LEDGER_REHEARSAL"]="true"
+            code=run_account_app(app,e,receipt_dir if opts.qualify_ledger else None)
             if opts.qualify:
                 if code not in (0,87):
                     return 8  # cause unknown until diagnosed
@@ -316,6 +330,23 @@ def run_locked(opts):
     if opts.qualify:
         # Both child services have completed their normal shutdown here.
         infra.plain(receipt_dir/"normal-exit.json",json.dumps({"run":run_id,"normal_exit":True,"exit_code":code})+"\n")
+        if opts.qualify_ledger:
+            released = receipt_dir/"ledger-keys-released.json"
+            database = receipt_dir/"ledger-cleanup.json"
+            if (not released.is_file() or json.loads(released.read_text())!={"run":run_id,"released":True} or
+                not database.is_file() or json.loads(database.read_text())!={"run":run_id,"schema_released":True}):
+                raise infra.LocalError("演练资源尚未完成正常清理。")
+            for name in ("native","host-identities"):
+                owned=receipt_dir/name
+                if owned.is_dir() and owned.resolve(strict=True)==owned: shutil.rmtree(owned)
+            if (receipt_dir/"timeout.json").exists():
+                verdict = 7
+            elif (receipt_dir/"ledger-error.json").exists():
+                verdict = 5
+            else:
+                verdict = 0 if all((receipt_dir/name).is_file() for name in ("ledger-readback.json","ledger-rendered.json")) else 1
+            infra.plain(receipt_dir/"ledger-verdict.json",json.dumps({"run":run_id,"launcher_code":verdict})+"\n")
+            return verdict
         return qualification_result(receipt_dir,run_id,account_login=opts.account_candidate)
 
 if __name__=="__main__":

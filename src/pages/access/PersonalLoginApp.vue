@@ -76,7 +76,11 @@ async function cancel() {
 async function qualifyHost() {
   if (phase.value!=="ready" || binding.value==="pending" || binding.value==="done") return;
   binding.value="pending";
-  try { await invoke("personal_qualify_binding"); binding.value="done"; }
+  try {
+    const next = await invoke<string | null>("personal_qualify_binding", { renderedPostingId: null });
+    binding.value="done";
+    if (next === "ledger_ready") window.dispatchEvent(new Event("yijie:observe-credit-history"));
+  }
   catch { binding.value="failed"; }
 }
 watch([qualifyEnabled, phase], ([enabled, current]) => {

@@ -2,7 +2,9 @@
 import { personalLoginEnabled } from "../../authorization/personal-profile";
 import { personalAccountLabel, workspaceMemoryScope } from "../../authorization/personal-workspace";
 import { requestPersonalLogout } from "../../authorization/personal-logout";
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import type { Posting } from "../../api/personal-credit-history";
 import { NPopover, type PopoverInst } from "naive-ui";
 import { checkDesktopUpdate } from "../../api/desktop-updates";
 import { desktopVersionLabel } from "../../data/desktop-release";
@@ -13,6 +15,7 @@ import { useSettingsSubmenuHover } from "../../composables/useSettingsSubmenuHov
 import { useChatStore } from "../../stores/chat.store";
 import YjIcon from "./YjIcon.vue";
 import YjAboutDialog from "./YjAboutDialog.vue";
+import YjCreditHistoryDialog from "./YjCreditHistoryDialog.vue";
 import YjSettingsPreferences from "./YjSettingsPreferences.vue";
 import YjSettingsToast from "./YjSettingsToast.vue";
 
@@ -42,6 +45,19 @@ const balance = computed(() => {
 });
 
 const aboutOpen = ref(false);
+const historyOpen = ref(false);
+const observeHistory = ref(false);
+function showRehearsalHistory() { opened.value=false; observeHistory.value=true; historyOpen.value=true; }
+async function visibleDuringRehearsal(item: Posting) {
+  if (!observeHistory.value || item.kind !== "migration_transfer") return;
+  observeHistory.value=false;
+  try { await invoke("personal_qualify_binding", { renderedPostingId:item.posting_id }); }
+  catch { observeHistory.value=true; }
+}
+onMounted(() => {
+  if (personalLoginEnabled && import.meta.env.VITE_YIJIE_ACCOUNT_CANDIDATE === "true") window.addEventListener("yijie:observe-credit-history", showRehearsalHistory);
+});
+onBeforeUnmount(() => window.removeEventListener("yijie:observe-credit-history", showRehearsalHistory));
 const preferencesOpen = ref(false);
 const preferencesTrigger = ref<HTMLButtonElement | null>(null);
 const preferencesMenu = ref<InstanceType<typeof YjSettingsPreferences> | null>(null);
@@ -192,7 +208,12 @@ watch(panel, (element, _, onCleanup) => {
       </header>
       <button v-if="personalLoginEnabled" type="button" class="credit-row" @click="requestPersonalLogout">退出账号</button>
       <hr class="credit-divider" />
-      <div class="credit-row" data-settings-row>
+      <button v-if="personalLoginEnabled" type="button" class="chat-control-option credit-row" data-settings-row aria-haspopup="dialog" @click="opened = false; historyOpen = true">
+        <YjIcon name="creditBalance" size="sm" tone="primary" :stroke-width="compactNavigationStrokeWidth" />
+        <span>积分明细</span>
+        <span class="credit-balance-value" aria-live="polite">{{ balance }}</span>
+      </button>
+      <div v-else class="credit-row" data-settings-row>
         <YjIcon name="creditBalance" size="sm" tone="primary" :stroke-width="compactNavigationStrokeWidth" />
         <span>积分余额</span>
         <span class="credit-balance-value" aria-live="polite">{{ balance }}</span>
@@ -228,6 +249,7 @@ watch(panel, (element, _, onCleanup) => {
     </section>
   </NPopover>
   <YjAboutDialog v-model:show="aboutOpen" @closed="focusTrigger" />
+  <YjCreditHistoryDialog v-if="personalLoginEnabled" v-model:show="historyOpen" :observe-first="observeHistory" @visible="visibleDuringRehearsal" @closed="focusTrigger" />
   <YjSettingsToast v-if="toast" :key="toast.id" :text="toast.text" :success="toast.success" @dismiss="toast = null" />
 </template>
 <style scoped>

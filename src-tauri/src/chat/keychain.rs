@@ -82,7 +82,13 @@ pub(super) fn personal_stores(
         use keyring_core::api::CredentialStoreApi;
         let store = apple_native_keyring_store::protected::Store::new()
             .map_err(|_| ChatError::SecureStorageUnavailable)?;
-        let account = format!("{}/{}", scope.owner_user_id, scope.tenant_id);
+        let account = match crate::personal_account::ledger_rehearsal_run() {
+            Some(run) => format!(
+                "ledger-rehearsal/{run}/{}/{}",
+                scope.owner_user_id, scope.tenant_id
+            ),
+            None => format!("{}/{}", scope.owner_user_id, scope.tenant_id),
+        };
         let policy =
             std::collections::HashMap::from([("access-policy", "when-unlocked-this-device-only")]);
         let entry = |service| {
@@ -101,6 +107,28 @@ pub(super) fn personal_stores(
         let _ = scope;
         Err(ChatError::SecureStorageUnavailable)
     }
+}
+pub(super) fn release_ledger_rehearsal_keys(
+    scope: &super::database::ChatScope,
+) -> Result<(), ChatError> {
+    if crate::personal_account::ledger_rehearsal_run().is_none() {
+        return Err(ChatError::ScopeDenied);
+    }
+    #[cfg(target_os = "macos")]
+    if let (
+        ProtectedDatabaseKeyStore::Protected(database),
+        ProtectedReceiptKeyStore::Protected(receipt),
+    ) = personal_stores(scope)?
+    {
+        for entry in [database, receipt] {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring_core::Error::NoEntry) => {}
+                Err(_) => return Err(ChatError::SecureStorageUnavailable),
+            }
+        }
+        return Ok(());
+    }
+    Err(ChatError::SecureStorageUnavailable)
 }
 impl ProtectedDatabaseKeyStore {
     pub fn new(profile: Option<Arc<Feat126SecureStorageProfile>>) -> Result<Self, ChatError> {

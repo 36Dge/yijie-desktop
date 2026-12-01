@@ -341,6 +341,26 @@ impl NativeAuthRuntime {
         }
         Ok(result)
     }
+    pub(crate) async fn personal_credit_history(
+        &self,
+        book: Option<&str>,
+        posting: Option<Uuid>,
+        cursor: Option<&str>,
+    ) -> Result<serde_json::Value, NativeAuthError> {
+        let epoch = *GENERATION.borrow();
+        let ws = self.personal_current().await?;
+        let service = self.personal_service()?;
+        let token = service.access_token(None).await?;
+        let value = service
+            .transport
+            .personal_credit_history(ws.tenant_id, &token, book, posting, cursor)
+            .await?;
+        if self.personal_current().await? != ws || *GENERATION.borrow() != epoch {
+            return Err(NativeAuthError::SignedOut);
+        }
+        Ok(value)
+    }
+
     pub(crate) async fn admit_personal_turn(
         &self,
         workspace: Workspace,

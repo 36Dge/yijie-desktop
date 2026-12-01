@@ -273,6 +273,9 @@ impl OperationTransport {
         if status == 401 {
             return Err(NativeAuthError::SessionExpired);
         }
+        if status == 403 && path.starts_with("/v1/me/credits/postings") {
+            return Err(NativeAuthError::InvalidTenant);
+        }
         let admission_conflict = status == 409 && path == "/v1/me/conversation-sends";
         if !matches!(status, 200 | 201) && !admission_conflict {
             return Err(NativeAuthError::ResponseRejected);
@@ -352,6 +355,70 @@ impl OperationTransport {
         )
         .await
     }
+    pub(crate) async fn personal_credit_history(
+        &self,
+        tenant: Uuid,
+        token: &SecretValue,
+        book: Option<&str>,
+        posting: Option<Uuid>,
+        cursor: Option<&str>,
+    ) -> Result<Value, NativeAuthError> {
+        let mut path = match (book, posting) {
+            (Some(b @ ("account" | "imported")), None) => {
+                format!("/v1/me/credits/postings?limit=20&book={b}")
+            }
+            (None, Some(id)) if !id.is_nil() => {
+                format!("/v1/me/credits/postings/{id}/lines?limit=20")
+            }
+            _ => return Err(NativeAuthError::ResponseRejected),
+        };
+        if let Some(c) = cursor {
+            if c.is_empty()
+                || c.len() > 512
+                || !c
+                    .bytes()
+                    .all(|v| v.is_ascii_alphanumeric() || v == b'-' || v == b'_')
+            {
+                return Err(NativeAuthError::ResponseRejected);
+            }
+            path.push_str("&cursor=");
+            path.push_str(c);
+        }
+        let mut value = self
+            .personal_json(reqwest::Method::GET, &path, Some(tenant), token, None)
+            .await?;
+        let page = value
+            .as_object_mut()
+            .ok_or(NativeAuthError::ResponseRejected)?;
+        page.retain(|k, _| {
+            k == "items" || k == "next_cursor" || (posting.is_some() && k == "coverage")
+        });
+        let items = page
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .filter(|items| items.len() <= 20)
+            .ok_or(NativeAuthError::ResponseRejected)?;
+        for item in items {
+            let fields = item
+                .as_object_mut()
+                .ok_or(NativeAuthError::ResponseRejected)?;
+            fields.retain(|k, _| {
+                if posting.is_some() {
+                    matches!(
+                        k.as_str(),
+                        "tariff" | "meter" | "quantity" | "unit_nano_cny" | "basis"
+                    )
+                } else {
+                    matches!(
+                        k.as_str(),
+                        "posting_id" | "revision" | "kind" | "delta_hundredths" | "recorded_at"
+                    )
+                }
+            });
+        }
+        Ok(value)
+    }
+
     pub async fn list_my_tenants(
         &self,
         access_token: &SecretValue,

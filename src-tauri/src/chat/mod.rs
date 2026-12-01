@@ -41,6 +41,14 @@ mod host_bridge;
 mod host_domain;
 pub(crate) mod ipc;
 mod keychain;
+pub(crate) fn release_rehearsal_keys(
+    ws: crate::native_auth::personal::Workspace,
+) -> Result<(), ChatError> {
+    keychain::release_ledger_rehearsal_keys(&ChatScope::new(
+        ws.user_id.to_string(),
+        ws.tenant_id.to_string(),
+    )?)
+}
 pub(crate) mod lifecycle;
 mod migrations;
 mod native_project;
