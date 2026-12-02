@@ -47,14 +47,20 @@ impl LoopbackCallback {
         expected_issuer: &str,
     ) -> Result<CallbackCode, NativeAuthError> {
         let deadline = Instant::now() + CALLBACK_TIMEOUT;
+        let personal_login = super::personal::requested();
+        let timed_out = if personal_login {
+            NativeAuthError::SessionExpired
+        } else {
+            NativeAuthError::CallbackRejected
+        };
         for _ in 0..MAX_REJECTED_CONNECTIONS {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                break;
+                return Err(timed_out);
             }
             let (mut stream, peer) = timeout(remaining, self.listener.accept())
                 .await
-                .map_err(|_| NativeAuthError::CallbackRejected)?
+                .map_err(|_| timed_out)?
                 .map_err(|_| NativeAuthError::CallbackRejected)?;
             if peer.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
                 respond(&mut stream, 403, "Authentication callback rejected.").await;
@@ -66,7 +72,11 @@ impl LoopbackCallback {
                     respond(
                         &mut stream,
                         200,
-                        "Authentication complete. Return to Yijie AI.",
+                        if personal_login {
+                            "手机号验证已完成，请返回易界。"
+                        } else {
+                            "Authentication complete. Return to Yijie AI."
+                        },
                     )
                     .await;
                     return Ok(CallbackCode { code });
@@ -74,7 +84,11 @@ impl LoopbackCallback {
                 Err(CallbackParseError::WrongPath) => {
                     respond(&mut stream, 404, "Not found.").await;
                 }
-                Err(CallbackParseError::Rejected) => {
+                Err(CallbackParseError::Cancelled) if personal_login => {
+                    respond(&mut stream, 200, "已取消登录，可以关闭此页面并返回易界。").await;
+                    return Err(NativeAuthError::LoginCancelled);
+                }
+                Err(CallbackParseError::Rejected | CallbackParseError::Cancelled) => {
                     respond(&mut stream, 400, "Authentication callback rejected.").await;
                     return Err(NativeAuthError::CallbackRejected);
                 }
@@ -90,6 +104,7 @@ impl LoopbackCallback {
 #[derive(Debug, PartialEq, Eq)]
 enum CallbackParseError {
     WrongPath,
+    Cancelled,
     Rejected,
     Malformed,
 }
@@ -179,18 +194,21 @@ fn parse_request(
     let mut state = None;
     let mut issuer = None;
     let mut session_state = None;
+    let mut access_denied = false;
+    let mut has_error_description = false;
     for (name, value) in url.query_pairs() {
         match name.as_ref() {
             "code" if code.is_none() => code = Some(value.into_owned()),
             "state" if state.is_none() => state = Some(value.into_owned()),
             "iss" if issuer.is_none() => issuer = Some(value.into_owned()),
             "session_state" if session_state.is_none() => session_state = Some(value.into_owned()),
+            "error" if !access_denied && value == "access_denied" => access_denied = true,
+            "error_description" if !has_error_description && value.len() <= 512 => {
+                has_error_description = true;
+            }
             _ => return Err(CallbackParseError::Rejected),
         }
     }
-    let code = code
-        .filter(|value| !value.is_empty() && value.len() <= 2048)
-        .ok_or(CallbackParseError::Rejected)?;
     let state = state
         .filter(|value| !value.is_empty() && value.len() <= 2048)
         .ok_or(CallbackParseError::Rejected)?;
@@ -200,7 +218,7 @@ fn parse_request(
     if expected_hash.ct_eq(&received_hash).unwrap_u8() != 1 {
         return Err(CallbackParseError::Rejected);
     }
-    if issuer.is_some_and(|value| value != expected_issuer) {
+    if issuer.as_deref().is_some_and(|value| value != expected_issuer) {
         return Err(CallbackParseError::Rejected);
     }
     if session_state.is_some_and(|value| {
@@ -211,7 +229,15 @@ fn parse_request(
     }) {
         return Err(CallbackParseError::Rejected);
     }
-    Ok(SecretValue::new(code))
+    if access_denied && code.is_none() && issuer.as_deref() == Some(expected_issuer) {
+        return Err(CallbackParseError::Cancelled);
+    }
+    if access_denied || has_error_description {
+        return Err(CallbackParseError::Rejected);
+    }
+    code.filter(|value| !value.is_empty() && value.len() <= 2048)
+        .map(SecretValue::new)
+        .ok_or(CallbackParseError::Rejected)
 }
 
 async fn respond(stream: &mut TcpStream, status: u16, message: &str) {
@@ -247,6 +273,15 @@ mod tests {
         assert_eq!(url.host_str(), Some("127.0.0.1"));
         assert_eq!(url.path(), CALLBACK_PATH);
         assert_ne!(url.port(), Some(0));
+    }
+
+    #[test]
+    fn login_guide_recognizes_cancellation_from_the_current_login() {
+        let callback = request("/oauth/callback?state=current&error=access_denied&iss=https%3A%2F%2Fidentity.example%2F", 43123);
+        assert_eq!(
+            parse_request(&callback, 43123, "current", "https://identity.example/").unwrap_err(),
+            CallbackParseError::Cancelled
+        );
     }
 
     #[test]

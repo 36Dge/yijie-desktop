@@ -274,6 +274,7 @@
   --yj-settings-divider-width: 0.5px;
   --yj-font-size-settings-status: 13px;
   --yj-size-settings-avatar: 28px;
+  --yj-settings-avatar-background: linear-gradient(145deg, #e7f8bd, #b1d57b);
   --yj-layout-titlebar-height: var(--yj-space-8);
   --yj-layout-titlebar-controls-inset: calc(var(--yj-space-16) + var(--yj-space-8));
   --yj-layout-form-max: 960px;

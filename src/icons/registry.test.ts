@@ -45,6 +45,7 @@ describe("iconRegistry", () => {
       "about",
       "checkForUpdates",
       "creditBalance",
+      "logout",
       "preferences",
       "preferencesChevron",
       "settingsChatWidth",

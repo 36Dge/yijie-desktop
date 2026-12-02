@@ -118,6 +118,14 @@ impl OidcClient {
         attempt: LoginAttempt,
         code: SecretValue,
     ) -> Result<IssuedTokens, NativeAuthError> {
+        self.exchange_login(attempt, code).await.map(|(tokens, _)| tokens)
+    }
+
+    pub(super) async fn exchange_login(
+        &self,
+        attempt: LoginAttempt,
+        code: SecretValue,
+    ) -> Result<(IssuedTokens, Option<String>), NativeAuthError> {
         let response = attempt
             .client
             .exchange_code(AuthorizationCode::new(code.expose().to_owned()))
@@ -143,7 +151,7 @@ impl OidcClient {
         let claims = id_token
             .claims(&verifier, &attempt.nonce)
             .map_err(|_| NativeAuthError::AuthenticationFailed)?;
-        if super::personal::requested() {
+        let nickname = if super::personal::requested() {
             let now = chrono::Utc::now().timestamp();
             let authenticated = claims
                 .auth_time()
@@ -156,7 +164,14 @@ impl OidcClient {
             {
                 return Err(NativeAuthError::AuthenticationFailed);
             }
-        }
+            claims.nickname()
+                .and_then(|claim| claim.get(None))
+                .map(|value| value.as_str())
+                .filter(|value| is_masked_sms_nickname(value))
+                .map(str::to_owned)
+        } else {
+            None
+        };
         if let Some(expected_hash) = claims.access_token_hash() {
             let actual_hash = AccessTokenHash::from_token(
                 response.access_token(),
@@ -182,7 +197,7 @@ impl OidcClient {
                 .map(|token| token.secret().as_str()),
         )?;
         *self.jwks.write().await = Some(attempt.jwks);
-        Ok(issued)
+        Ok((issued, nickname))
     }
 
     pub async fn refresh(
@@ -325,6 +340,18 @@ impl OidcClient {
     }
 }
 
+fn is_masked_sms_nickname(value: &str) -> bool {
+    let Some(phone) = value.strip_prefix("用户(").and_then(|v| v.strip_suffix(')')) else {
+        return false;
+    };
+    let bytes = phone.as_bytes();
+    bytes.len() == 11
+        && bytes[0] == b'1'
+        && bytes[1..3].iter().all(u8::is_ascii_digit)
+        && &bytes[3..7] == b"****"
+        && bytes[7..].iter().all(u8::is_ascii_digit)
+}
+
 fn is_jwks_content_type(value: &str) -> bool {
     matches!(
         value.split(';').next().map(str::trim),
@@ -367,6 +394,13 @@ fn same_secret(left: &str, right: &str) -> bool {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn personal_account_nickname_allows_only_a_masked_mobile_number() {
+        assert!(is_masked_sms_nickname("用户(138****0001)"));
+        assert!(!is_masked_sms_nickname("用户(13800000001)"));
+        assert!(!is_masked_sms_nickname("用户"));
+    }
 
     fn config() -> NativeAuthConfig {
         let values = HashMap::from([

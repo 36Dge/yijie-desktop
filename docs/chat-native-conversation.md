@@ -47,7 +47,7 @@ Host 的最终安全输出策略、native v7、唯一缓冲及 SQLCipher 保存�
 
 原生MCP结果保留安全server/tool、content原生索引和实际状态，空、缺失、未支持、容量及安全处理分开。新Tool不再使用旧DTO伪填，状态/来源/文本直接来自Item；旧Tool兼容renderer和v1出口保留。容量超限缩减正文而保留新Item原生头部；原生完成不由Turn完成或availability推演。复制只使用已有安全文本，链接不激活。
 
-Sorftime本地配置入口为`YIJIE_DEMO_FAST_SORFTIME_ENABLED=true pnpm tauri:demo-fast:app`，必须先通过全部真实来源检查。构建后由用户在系统隐藏输入框输入Account-SK；取消不启用。密钥仅经一次性受管进程环境交接，传给Host后清除Desktop保留副本，不进入WebView/argv/日志/数据库。沿用当前系统HTTPS代理和Codex原生Bearer/真实版本User-Agent；未验证的PAC/SOCKS入口停止。
+账号版通过「连接器」配置 Sorftime。FEAT-144 使用旧启动器时，用户曾在系统隐藏输入框输入 Account-SK。该方案中的密钥仅经一次性受管进程环境交接，传给Host后清除Desktop保留副本，不进入WebView/argv/日志/数据库。沿用当前系统HTTPS代理和Codex原生Bearer/真实版本User-Agent；未验证的PAC/SOCKS入口停止。
 
 仅核实原生请求批准/user/workspaceWrite/Prompt、startup ready及实际工具schema后允许开始业务Turn。切换其它模式前，正常结束活跃Turn并经正常退出/清理/禁用MCP重启确认失效；回到请求批准不自动重连。FEAT-152权限含义及普通图片工具注册不改，FEAT-137不恢复。
 

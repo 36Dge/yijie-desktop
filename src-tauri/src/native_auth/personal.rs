@@ -10,6 +10,7 @@ static FRESH: AtomicBool = AtomicBool::new(false);
 static GENERATION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 static TRANSITION: Mutex<()> = Mutex::const_new(());
 static ACTIVE: Mutex<Option<Workspace>> = Mutex::const_new(None);
+static LOGIN_LINK: std::sync::Mutex<Option<(u64, Url)>> = std::sync::Mutex::new(None);
 static HOST: std::sync::Mutex<Option<(Workspace, Uuid)>> = std::sync::Mutex::new(None);
 // The database worker is synchronous. Hand it only an expiring projection
 // obtained by Native for the active phone login, never a renderer grant.
@@ -187,6 +188,48 @@ fn advance() -> watch::Receiver<u64> {
     GENERATION.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     GENERATION.subscribe()
 }
+
+// Only the attempt still listening for its callback may offer a manual link.
+struct PendingLoginLink(u64);
+
+impl PendingLoginLink {
+    fn publish(epoch: u64, url: &Url) -> Result<Self, NativeAuthError> {
+        let mut slot = LOGIN_LINK
+            .lock()
+            .map_err(|_| NativeAuthError::AuthenticationFailed)?;
+        if *GENERATION.borrow() != epoch {
+            return Err(NativeAuthError::CallbackRejected);
+        }
+        *slot = Some((epoch, url.clone()));
+        Ok(Self(epoch))
+    }
+}
+
+impl Drop for PendingLoginLink {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = LOGIN_LINK.lock() {
+            if slot.as_ref().is_some_and(|(epoch, _)| *epoch == self.0) {
+                *slot = None;
+            }
+        }
+    }
+}
+
+pub(crate) fn with_login_link(
+    attempt: u64,
+    copy: impl FnOnce(&Url) -> Result<(), NativeAuthError>,
+) -> Result<(), NativeAuthError> {
+    let slot = LOGIN_LINK
+        .lock()
+        .map_err(|_| NativeAuthError::AuthenticationFailed)?;
+    let current = GENERATION.borrow();
+    let (_, url) = slot
+        .as_ref()
+        .filter(|(id, _)| *id == attempt && *id == *current)
+        .ok_or(NativeAuthError::SessionExpired)?;
+    copy(url)
+}
+
 impl NativeAuthRuntime {
     fn personal_service(&self) -> Result<&Arc<AuthService>, NativeAuthError> {
         let service = self.service_native()?;
@@ -195,7 +238,11 @@ impl NativeAuthRuntime {
         }
         Ok(service)
     }
-    pub(crate) async fn personal_login(&self) -> Result<(), NativeAuthError> {
+    pub(crate) async fn personal_login(
+        &self,
+        logout_marker: &std::path::Path,
+        link_ready: impl FnOnce(u64) -> bool,
+    ) -> Result<Option<String>, NativeAuthError> {
         let service = self.personal_service()?;
         let mut cancellation = {
             let _transition = TRANSITION.lock().await;
@@ -203,22 +250,35 @@ impl NativeAuthRuntime {
                 return Err(NativeAuthError::LoginInProgress);
             }
             FRESH.store(false, Ordering::Release);
-            advance()
+            let cancellation = advance();
+            if logout_marker.exists() {
+                self.finish_personal_logout().await?;
+                std::fs::remove_file(logout_marker)
+                    .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
+            }
+            cancellation
         };
         let epoch = *cancellation.borrow();
         let perform = async {
             let callback = LoopbackCallback::bind().await?;
             let attempt = service.oidc.begin_login(callback.redirect_uri()).await?;
-            open_system_browser(attempt.authorization_url.clone()).await?;
-            let code = callback
-                .wait_for_code(
-                    attempt.expected_state.expose(),
-                    attempt.expected_issuer.as_str(),
-                )
-                .await?;
-            service.oidc.exchange_code(attempt, code.code).await
+            let code = {
+                let _link = PendingLoginLink::publish(epoch, &attempt.authorization_url)?;
+                let manual_open_available = link_ready(epoch);
+                let waiting = callback.wait_for_code(attempt.expected_state.expose(), &attempt.expected_issuer);
+                tokio::pin!(waiting);
+                // The copied link can complete even while Launch Services is opening the browser.
+                tokio::select! {
+                    result = &mut waiting => result?,
+                    opened = open_system_browser(attempt.authorization_url.clone()) => {
+                        if !manual_open_available { opened?; }
+                        waiting.await?
+                    }
+                }
+            };
+            service.oidc.exchange_login(attempt, code.code).await
         };
-        let tokens = tokio::select! {
+        let (tokens, nickname) = tokio::select! {
             biased;
             _=cancellation.changed()=>return Err(NativeAuthError::CallbackRejected),
             value=perform=>value?,
@@ -230,7 +290,7 @@ impl NativeAuthRuntime {
         }
         service.install_issued_tokens(tokens).await?;
         FRESH.store(true, Ordering::Release);
-        Ok(())
+        Ok(nickname)
     }
     pub(crate) async fn personal_cancel(&self) -> Result<(), NativeAuthError> {
         self.personal_service()?;
@@ -513,5 +573,25 @@ impl NativeAuthRuntime {
         advance();
         *ACTIVE.lock().await = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod login_guide_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn copies_only_the_current_waiting_attempt() {
+        let _transition = TRANSITION.lock().await;
+        let url = Url::parse("https://localhost/login").unwrap();
+        let first = *advance().borrow();
+        let previous = PendingLoginLink::publish(first, &url).unwrap();
+        let next = *advance().borrow();
+        assert_eq!(with_login_link(first, |_| Ok(())), Err(NativeAuthError::SessionExpired));
+        let current = PendingLoginLink::publish(next, &url).unwrap();
+        drop(previous);
+        with_login_link(next, |link| { assert_eq!(link, &url); Ok(()) }).unwrap();
+        drop(current);
+        assert_eq!(with_login_link(next, |_| Ok(())), Err(NativeAuthError::SessionExpired));
     }
 }

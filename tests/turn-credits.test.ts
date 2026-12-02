@@ -72,17 +72,20 @@ describe("local Demo credits", () => {
     returnView("unmetered",null,999_997_818);
     const { wrapper } = mountAccountPanel(collapsed);
     const button = wrapper.get("button");
+    const gear = button.get("svg");
+    expect(gear.attributes("width")).toBe("18");
+    expect(gear.attributes("stroke-width")).toBe(String(navigationIconStrokeWidth));
     const anchor = new DOMRect(12, 680, collapsed ? 48 : 232, 40);
     vi.spyOn(button.element, "getBoundingClientRect").mockReturnValue(anchor);
     expect(invoke).not.toHaveBeenCalled();
     await button.trigger("click");await flushPromises();
-    const panel=document.querySelector<HTMLElement>('section[aria-label="本地 Demo 账户"]')!;
+    const panel=document.querySelector<HTMLElement>('section[aria-label="本地账户"]')!;
     expect(panel).toBeTruthy();
     expect(button.attributes("aria-controls")).toBe(panel.id);
     const follower = panel.closest<HTMLElement>("[v-placement]");
     expect(follower?.getAttribute("v-placement")).toBe("top-start");
     expect(follower?.style.getPropertyValue("--v-target-width")).toBe(`${anchor.width}px`);
-    expect(panel.firstElementChild?.textContent).toContain("本地 Demo 用户");
+    expect(panel.firstElementChild?.textContent).toContain("本地用户");
     const leadingIcons = [...panel.querySelectorAll<SVGSVGElement>(".credit-row > svg:first-child")];
     expect(leadingIcons).toHaveLength(4);
     for (const icon of leadingIcons) {

@@ -28,6 +28,8 @@ use chat::{
 use local_profile::LocalRuntimeProfile;
 use native_auth::NativeAuthRuntime;
 mod personal_account;
+#[cfg(all(feature = "personal-dev-hmr", debug_assertions, target_os = "macos"))]
+mod personal_dev_hmr;
 mod personal_migration;
 #[cfg(not(feature = "feat126-s10-driver"))]
 use native_auth::{AuthStatus, CommandError, OperationResponse};
@@ -223,7 +225,16 @@ pub fn run() {
     let feat128_s10d_runtime =
         feat128_s10d_runtime::Feat128S10dRuntime::from_environment(secure_storage.profile())
             .unwrap_or_else(|failure| panic!("{failure}"));
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(feature = "personal-dev-hmr", debug_assertions, target_os = "macos"))]
+    let builder = match personal_dev_hmr::attach(builder, account, context.config()) {
+        Ok(builder) => builder,
+        Err(error) => {
+            eprintln!("Account development UI unavailable: {error}");
+            std::process::exit(1);
+        }
+    };
+    let builder = builder
         .manage(native_auth)
         .manage(ChatIpcRuntime::new())
         .manage(chat::ipc::web_sources::WebSourceRuntime::default())
@@ -475,6 +486,7 @@ pub fn run() {
         chat::schedules::ipc_commands_generated::schedule_confirm_rerun_v1,
         runtime_health,
         personal_account::personal_login,
+        personal_account::personal_copy_login_link,
         personal_account::personal_cancel_login,
         personal_account::personal_open_workspace,
         personal_account::personal_qualification_enabled,

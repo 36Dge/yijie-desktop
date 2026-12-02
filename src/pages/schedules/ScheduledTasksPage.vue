@@ -6,7 +6,6 @@ import { personalLoginEnabled } from "../../authorization/personal-profile";
 import { formatCredits } from "../../api/turn-credits";
 import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
-import { queueScheduleDraftIntent, clearScheduleDraftIntent } from "../../domain/scheduled-draft-intent";
 import { NAlert, NButton, NCard, NConfigProvider, NInput, NModal, NSelect, NSkeleton, NSwitch, NTag, useMessage } from "naive-ui";
 import { scheduleFieldTheme } from "../../design/theme/schedule-field-theme";
 import YjIcon from "../../components/yijie/YjIcon.vue";
@@ -193,11 +192,6 @@ const hasListFilters = computed(() => Boolean(search.value.trim() || state.value
 const tabs = [{ key: "plans", label: "定时任务" }, { key: "records", label: "执行记录" }];
 const sorts = [{ value: "created_desc", label: "最新优先" }, { value: "created_asc", label: "最早优先" }];
 function report(e: unknown) { error.value = e instanceof ScheduledTaskNativeError ? e.code : "protocol_mismatch"; }
-async function createThroughConversation() {
-  if (!permissions.selectedTenantId || permissions.authorizationRevision === null || !canManage.value) return;
-  queueScheduleDraftIntent(permissions.selectedTenantId, permissions.authorizationRevision);
-  if (await router.push({ path: "/chat", query: { create: "schedule" } })) clearScheduleDraftIntent();
-}
 watch([context, () => route.query.plan], async ([bound, id]) => {
   if (!bound || typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) return;
   try { const detail = await m.call("schedule_get_plan_v1", { plan_id: id }); if (context.value === bound && route.query.plan === id) { receipt.value = detail; notice.value = "已定位保存的计划，当前状态以下方记录为准。"; } } catch (e) { report(e); }
@@ -304,9 +298,6 @@ onBeforeRouteLeave(() => {
     <div class="schedules-page">
       <YjPageHeader class="schedules-masthead" title="定时任务">
         <template #actions>
-          <NButton :disabled="managementDisabled" @click="createThroughConversation">
-            <template #icon><YjIcon name="message" size="sm" /></template>通过对话创建
-          </NButton>
           <NButton type="primary" :bordered="false" :theme-overrides="{ rippleColorPrimary: 'transparent' }" :disabled="managementDisabled" @click="create">
             <template #icon><YjIcon name="plus" size="sm" /></template>新建定时任务
           </NButton>

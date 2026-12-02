@@ -2,8 +2,9 @@
 
 import { mount, type DOMWrapper } from "@vue/test-utils";
 import axe from "axe-core";
-import { defineComponent, nextTick } from "vue";
+import { defineComponent, nextTick, type Component } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import PersonalStorePage from "./PersonalStorePage.vue";
 import StorePage from "./StorePage.vue";
 import StoreDashboardChart from "../../components/store/StoreDashboardChart.vue";
 import StoreAiOperations from "../../components/store/StoreAiOperations.vue";
@@ -41,8 +42,8 @@ vi.mock("naive-ui", async () => {
 });
 
 const wrappers: ReturnType<typeof mount>[] = [];
-function mountPage() {
-  const wrapper = mount(StorePage, {
+function mountPage(component: Component = StorePage) {
+  const wrapper = mount(component, {
     attachTo: document.body,
     global: { stubs: { teleport: true, StoreDashboardChart: chartStub, StoreAiOperations: operationsStub } },
   });
@@ -65,6 +66,15 @@ afterEach(() => {
 });
 
 describe("StorePage dashboard", () => {
+  it("offers only the business brief from the personal store header", async () => {
+    const wrapper = mountPage(PersonalStorePage);
+    const header = wrapper.get("header");
+    expect(header.text()).toContain("下列图表与报表使用示例店铺的数据。");
+    expect(header.findAll("button, a").map((action) => action.text())).toEqual(["经营简报"]);
+    await button(header, "经营简报").trigger("click");
+    expect(wrapper.get('[data-testid="drawer"]').text()).toContain("经营简报");
+  });
+
   it("opens the new overview and keeps the legacy modules out of both tabs", async () => {
     const wrapper = mountPage();
     expect(wrapper.get("h1").text()).toBe("我的店铺");

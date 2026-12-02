@@ -863,7 +863,7 @@ fn test_storage_environment_allowed(
 
 fn map_projection_native_error(error: NativeAuthError) -> NativeProjectionError {
     match error {
-        NativeAuthError::SignedOut | NativeAuthError::SessionExpired => {
+        NativeAuthError::SignedOut | NativeAuthError::SessionExpired | NativeAuthError::LoginCancelled => {
             NativeProjectionError::Unauthenticated
         }
         NativeAuthError::InvalidTenant | NativeAuthError::ResponseRejected | NativeAuthError::InsufficientCredits { .. } => {

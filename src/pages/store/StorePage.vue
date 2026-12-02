@@ -118,7 +118,6 @@ function changeState(event: Event) {
     <YjPageHeader title="我的店铺">
       <template #description>{{ example ? "下列图表与报表使用示例店铺的数据。" : "看清经营全貌，让每一步增长都有方向。" }}</template>
       <template #actions>
-        <slot name="connections" />
         <button class="sd-button" @click="reportOpen = true">
           <YjIcon name="file" size="sm" />经营简报
         </button>

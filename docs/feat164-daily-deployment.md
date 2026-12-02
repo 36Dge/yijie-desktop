@@ -1,5 +1,7 @@
 # FEAT-164 日常 K3.1 部署候选
 
+本文记录 FEAT-164 当时的构建与批准。旧 Demo 身份已在 FEAT-179 切换时退役，本机日常使用[签名账号客户端](development-client.md)。
+
 2026-10-26，Owner已批准第50号限定8文件实现及离线验证，**不批准本阶段启动、打开或迁移真实日常库**。本实现位于独立开发目录；原日常入口、其它需求改动、旧App及全部账本保留。Runtime仍为既有r5，未修改核心/补丁。
 
 增量contract-impact=semantic，权威为Desktop私有部署与既有存储迁移；公共wire/schema N/A。整项FEAT-164保持breaking，固定Contracts、Host、Runtime和资源来源不变。本文描述可供后续明确授权使用的入口，不宣称已经部署或真实日常验收。

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { personalLoginEnabled } from "../../authorization/personal-profile";
+import accountAvatar from "../../assets/mascot/otter-operator.webp";
 import { personalAccountLabel, workspaceMemoryScope } from "../../authorization/personal-workspace";
 import { requestPersonalLogout } from "../../authorization/personal-logout";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
@@ -8,7 +9,7 @@ import type { Posting } from "../../api/personal-credit-history";
 import { NPopover, type PopoverInst } from "naive-ui";
 import { checkDesktopUpdate } from "../../api/desktop-updates";
 import { desktopVersionLabel } from "../../data/desktop-release";
-import { compactNavigationStrokeWidth } from "../../icons/registry";
+import { compactNavigationStrokeWidth, navigationIconStrokeWidth } from "../../icons/registry";
 import { formatCredits } from "../../api/turn-credits";
 import { useTurnCredits } from "../../composables/useTurnCredits";
 import { useSettingsSubmenuHover } from "../../composables/useSettingsSubmenuHover";
@@ -191,22 +192,22 @@ watch(panel, (element, _, onCleanup) => {
     <template #trigger>
       <button ref="trigger" class="credit-trigger" :class="{ 'is-collapsed': collapsed }" type="button"
         aria-label="设置" aria-haspopup="dialog" :aria-expanded="opened" :aria-controls="opened ? panelId : undefined">
-        <YjIcon name="settings" tone="primary" /><span v-if="!collapsed">设置</span>
+        <YjIcon name="settings" tone="primary" :stroke-width="navigationIconStrokeWidth" />
+        <span v-if="!collapsed">设置</span>
       </button>
     </template>
     <section
-      :id="panelId" ref="panel" class="credit-popover chat-control-menu" role="dialog" :aria-label="personalLoginEnabled ? '个人账户' : '本地 Demo 账户'"
+      :id="panelId" ref="panel" class="credit-popover chat-control-menu" role="dialog" :aria-label="personalLoginEnabled ? '个人账户' : '本地账户'"
       @pointerover="followRow" @pointerleave="highlightedRow = null"
       @focusin="followRow" @focusout="leaveFocus"
     >
       <header class="credit-profile" data-settings-row>
-        <span class="credit-avatar" aria-hidden="true"><YjIcon name="user" /></span>
+        <span class="credit-avatar" aria-hidden="true"><img :src="accountAvatar" alt="" draggable="false" /></span>
         <div class="credit-profile-text">
-          <strong>{{ personalLoginEnabled ? personalAccountLabel() : "本地 Demo 用户" }}</strong>
-          <span>{{ personalLoginEnabled ? "个人工作空间" : "本地工作空间" }}</span>
+          <strong>{{ personalLoginEnabled ? personalAccountLabel() : "本地用户" }}</strong>
+          <span>{{ personalLoginEnabled ? "个人免费版 · 邀请测试" : "本地工作空间" }}</span>
         </div>
       </header>
-      <button v-if="personalLoginEnabled" type="button" class="credit-row" @click="requestPersonalLogout">退出账号</button>
       <hr class="credit-divider" />
       <button v-if="personalLoginEnabled" type="button" class="chat-control-option credit-row" data-settings-row aria-haspopup="dialog" @click="opened = false; historyOpen = true">
         <YjIcon name="creditBalance" size="sm" tone="primary" :stroke-width="compactNavigationStrokeWidth" />
@@ -238,6 +239,13 @@ watch(panel, (element, _, onCleanup) => {
         <YjIcon name="about" size="sm" tone="primary" :stroke-width="compactNavigationStrokeWidth" />
         <span>关于</span>
       </button>
+      <template v-if="personalLoginEnabled">
+        <hr class="credit-divider" />
+        <button type="button" class="chat-control-option credit-row credit-logout" data-settings-row @click="requestPersonalLogout">
+          <YjIcon name="logout" size="sm" tone="error" :stroke-width="compactNavigationStrokeWidth" />
+          <span>退出账号</span>
+        </button>
+      </template>
       <span
         v-if="highlightStyle" class="credit-highlight" aria-hidden="true"
         :class="{ 'is-visible': highlightedRow }" :style="highlightStyle"
@@ -271,6 +279,9 @@ watch(panel, (element, _, onCleanup) => {
   position: relative;
   isolation: isolate;
   width: min(var(--yj-layout-settings-popover-width), calc(var(--yj-ui-viewport-width, 100vw) - var(--yj-space-6)));
+  background-color: var(--yj-color-settings-surface);
+  -webkit-backdrop-filter: blur(var(--yj-blur-settings-popover));
+  backdrop-filter: blur(var(--yj-blur-settings-popover));
 }
 .credit-popover,
 .credit-popover :deep(.settings-submenu) {
@@ -278,18 +289,15 @@ watch(panel, (element, _, onCleanup) => {
   flex-direction: column;
   gap: var(--credit-list-gap);
   padding: var(--yj-space-2);
-  /* The 1px contact shadow defines the edge around the translucent surface. */
   border: 0;
   border-radius: var(--yj-radius-settings-popover);
-  background-color: var(--yj-color-settings-surface);
-  -webkit-backdrop-filter: blur(var(--yj-blur-settings-popover));
-  backdrop-filter: blur(var(--yj-blur-settings-popover));
   box-shadow: var(--yj-shadow-settings-popover);
   color: var(--yj-color-settings-ink);
   font-family: Inter, Arial, "PingFang SC", var(--yj-font-family-sans);
   font-size: var(--yj-font-size-body);
   line-height: var(--yj-control-line-height);
 }
+.credit-popover :deep(.settings-submenu) { background-color: var(--yj-color-bg-elevated); }
 .credit-profile {
   display: flex;
   align-items: center;
@@ -309,15 +317,22 @@ watch(panel, (element, _, onCleanup) => {
   line-height: var(--yj-space-4);
 }
 .credit-avatar {
-  display: grid;
+  position: relative;
   flex: none;
-  place-items: center;
+  overflow: hidden;
   width: var(--yj-size-settings-avatar);
   height: var(--yj-size-settings-avatar);
   border-radius: var(--yj-radius-full);
-  background: var(--yj-color-brand-primary);
+  background: var(--yj-settings-avatar-background);
 }
-.credit-avatar :deep(.yj-icon) { color: var(--yj-color-on-brand); }
+.credit-avatar img {
+  position: absolute;
+  top: -1.5%;
+  left: -30%;
+  width: 188%;
+  max-width: none;
+  height: auto;
+}
 .credit-row,
 .credit-highlight { border-radius: var(--yj-radius-md); }
 .credit-row {
@@ -331,6 +346,7 @@ watch(panel, (element, _, onCleanup) => {
   text-decoration: none;
 }
 .credit-row > span:first-of-type { flex: none; }
+.credit-row.credit-logout { color: var(--yj-color-semantic-error-ink); }
 .credit-row[aria-expanded="true"] { background: var(--yj-color-settings-hover); }
 .credit-divider {
   margin: var(--yj-space-1) var(--yj-space-3);

@@ -90,13 +90,15 @@ function dailyPreview(date: string) {
   return { logical_slot: slot, next_at: new Date(slot).getTime() / 1000, skipped_slots: [], candidates_examined: 1, rule_version: 1, tzdb_version: "2026b" } satisfies TimePreview;
 }
 
-it("opens both create entries with expanded settings and a prepared time that refreshes at the execution boundary", async () => {
+it("opens the form from the header or empty list with expanded settings and a prepared time that refreshes at the execution boundary", async () => {
   const today = dailyPreview("2026-11-25"), tomorrow = dailyPreview("2026-11-26");
   const clock = vi.spyOn(Date, "now").mockReturnValue((today.next_at - 60) * 1000);
   const previewTime = vi.fn().mockResolvedValueOnce(today).mockResolvedValueOnce(tomorrow);
   const { root } = await page({ emptyLists: true, previewTime });
   const body = new DOMWrapper(document.body);
-  const create = root.findAll("button").find(button => button.text() === "新建定时任务")!;
+  const headerButtons = root.get("header").findAll("button");
+  expect(headerButtons.map(button => button.text())).toEqual(["新建定时任务"]);
+  const [create] = headerButtons;
   expect(previewTime).toHaveBeenCalledOnce();
   for (const trigger of [root.get(".schedule-empty button"), create]) {
     await trigger.trigger("click");

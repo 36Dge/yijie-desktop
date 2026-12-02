@@ -1,4 +1,4 @@
-"""Installation-owned platform configuration for the two daily desktop identities."""
+"""Installation-owned media configuration reused by the personal account client."""
 import hashlib
 
 

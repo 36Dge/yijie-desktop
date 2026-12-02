@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
     <YjEmpty
       v-else-if="skillStore.phase === 'permission-denied'"
       title="无权访问 Skill 广场"
-      description="当前本地身份没有插件浏览权限。请重新打开本地 Demo，或联系管理员检查权限配置。"
+      description="当前账号没有插件浏览权限。请联系管理员核对工作空间的权限配置。"
       icon="shield"
       role="alert"
     />

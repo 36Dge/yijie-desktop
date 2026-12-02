@@ -17,6 +17,7 @@ import sys
 import uuid
 import tempfile
 import time
+from account_dev_ui import account_dev_ui
 from daily_product import media_environment
 from personal_signing import SigningRequired, desktop_identity, sign_desktop, sign_new_host, verified_host_hash
 
@@ -87,12 +88,18 @@ def app_env(build=BUILD):
                  YIJIE_MARKET_WORKER_MANIFEST=str(resources[1]))
     return e
 
-def desktop_build(build=BUILD):
+def desktop_build(build=BUILD, *, hot_reload=False):
     e=app_env(build)
     model_runtime()
     features=["--features","kimi-k31-pro-candidate"]
     config=json.loads((ROOT/"src-tauri/tauri.personal-local.conf.json").read_text())
-    if build == CANDIDATE:
+    if hot_reload:
+        # Frontend files come from the owned Vite process. Keep a minimal local
+        # index for the Tauri bundle and the existing signed application origin.
+        features = ["--features", "kimi-k31-pro-candidate,personal-dev-hmr"]
+        config["build"] = {"beforeBuildCommand": "", "frontendDist": ["../index.html"]}
+        config["app"]["security"]["csp"]["connect-src"] += " ws://127.0.0.1:1421"
+    elif build == CANDIDATE:
         config["build"] = {"beforeBuildCommand": "pnpm exec vite build --outDir .local/feat179/frontend",
                            "frontendDist": "../.local/feat179/frontend"}
     resources=expert_resources()
@@ -236,7 +243,7 @@ def run_account_app(app,env,operator_root=None):
     operator,client=socket.socketpair()
     with operator,client:
         env=dict(env,YIJIE_PERSONAL_OPERATOR_FD=str(client.fileno()))
-        with subprocess.Popen([str(app)],env=env,pass_fds=(client.fileno(),)) as process:
+        with subprocess.Popen([str(app)], cwd=ROOT, env=env, pass_fds=(client.fileno(),)) as process:
             client.close()
             with operator.makefile("rwb",buffering=0) as channel:
                 request=channel.readline(160)
@@ -400,8 +407,9 @@ def run_locked(opts):
     if status.returncode==4:
         raise infra.LocalError("短信登录尚未配置，请联系维护人员配置账号服务。")
     status.check_returncode()
+    hot_reload = not opts.qualify and not opts.verify_transfer and opts.verification_sms_limit is None
     with build_lock(build):
-        app=sign_desktop(desktop_build(build),build/"signed")
+        app=sign_desktop(desktop_build(build, hot_reload=hot_reload),build/"signed")
         host=build_host(build)
     runtime={}
     if not opts.qualify:
@@ -456,7 +464,14 @@ def run_locked(opts):
     if not opts.qualify and (web:=personal_web_service(runtime)):
         api_env["YIJIE_PERSONAL_WEB"]="true"
         executor=service(web[0],[],web[1])
-    with publication,executor,service(api,api_args,api_env,cwd=API if opts.qualify_ledger or opts.verify_transfer else None) as api,service(adapter,sms_args,infra.env()) as sms:
+    frontend = account_dev_ui(ROOT, app_env(build)) if hot_reload else contextlib.nullcontext({})
+    with (
+        frontend as ui_env,
+        publication,
+        executor,
+        service(api, api_args, api_env, cwd=API if opts.qualify_ledger or opts.verify_transfer else None) as api,
+        service(adapter, sms_args, infra.env()) as sms,
+    ):
         infra.wait_url("https://localhost:19443/ready")
         if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
         while True:
@@ -464,6 +479,7 @@ def run_locked(opts):
             e=app_env(build);e.update(YIJIE_PERSONAL_HOST_BINARY=str(host),YIJIE_PERSONAL_HOST_SHA256=host_digest)
             e.update(runtime)
             e.update(workflow_env)
+            e.update(ui_env)
             if opts.qualify:
                 e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
                          YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))

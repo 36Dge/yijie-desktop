@@ -1,8 +1,11 @@
 import { desktopRelease } from "../data/desktop-release";
 
 async function readMainChannel(signal: AbortSignal): Promise<{ channel?: unknown; version?: unknown } | null> {
-  // A packaged macOS WebView reads the shipped index without an HTTP origin.
-  if (window.location.protocol === "tauri:") return (await import("../../public/releases/main.json")).default;
+  // Static bundles read the shipped module. The daily Vite window keeps the
+  // same tauri: origin and serves the catalog at its usual public URL.
+  if (import.meta.env.PROD && window.location.protocol === "tauri:") {
+    return (await import("../../public/releases/main.json")).default;
+  }
   const response = await fetch(`${import.meta.env.BASE_URL}releases/main.json`, { cache: "no-store", signal });
   if (!response.ok) throw new Error("版本信息暂不可用");
   return response.json();

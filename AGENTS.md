@@ -16,8 +16,7 @@
 - 不直接访问 PostgreSQL、Redis 或第三方电商平台 API；
 - 不在前端持有或持久化平台 access token、refresh token、cookie 和生产凭据；
 - 不绕过 public/production 服务端权限、审批或审计策略执行高风险操作；
-- `YIJIE_ENV=local + YIJIE_LOCAL_PROFILE=demo_fast` 按 ADR-0018 使用固定 native scope 免用户登录；
-  该例外不得进入 public/production；
+- 本机日常业务使用短信账号，Native 和账号服务校验当前用户、租户与权限。旧 Demo 的固定身份已退役；
 - 原生能力只放在 Tauri/Rust 边界，不为了普通前端逻辑新增 command 或 capability。
 
 ## 当前实现状态
@@ -101,31 +100,11 @@ dirty/floating sibling 只能用于本地候选验证，不能作为发布来源
 
 ## 开发与验证
 
-2026-10-31 用户确认的默认方式：使用 `pnpm client:dev` 固定开发客户端；`pnpm tauri:dev`、
-`pnpm tauri:demo-fast` 为同一入口，完整功能及历史数据沿用原日常身份与 Homes。
-界面和前端逻辑改动直接热更新；原生逻辑改动通过 App 菜单或 ⌘Q 正常退出后，再用同一入口
-增量编译并重启。不得将原生 watcher 的强制终止当作正常重启。
-不要为每次小改动默认生成独立 generation、安装包或全量数据备份。只有用户明确要求打包交付
-时才采用下述打包流程；数据迁移和高影响数据变更另行评估，不因本条改变原权限/审批规则。
-实现及固定路径见 `docs/development-client.md`，此条覆盖历史文档关于默认开发入口的旧说明。
+本机日常开发使用桌面或个人「应用程序」中的「易界.app」，终端入口为 `pnpm client:dev`。`pnpm tauri:dev`、`pnpm tauri:demo-fast` 和 `pnpm tauri:login-local` 也启动同一签名账号客户端。业务验证使用账号自己的工作空间。旧 Demo 的聊天与定时记录已封存。
 
-同日追加：日常点击桌面/用户 Applications 的“易界.app”固定入口，自动启动原 Docker 和
-专用服务；正常退出 App 后自动清理专用服务。入口源码 `scripts/development-entry.swift`，
-安装命令 `pnpm client:install-entry`；不是逐次打包完整客户端。服务生命周期由 Infra
-`scripts/workflow-session.py` 拥有，使用原容器身份和只读存储核验，普通重开不做数据备份。
-真实异常或未完成操作须保留现场，不重放任务，也不自动执行旧 recovery 备份流程。
+日常账号窗口复用 Vite 的 Vue、CSS 与前端模块热更新。需要整页刷新的改动只在空闲登录页自动刷新，保留进行中的认证与工作空间。Native、Host、账号服务和启动配置改动通过菜单或 ⌘Q 正常退出重开。Runtime 等预构建依赖按登记的制品核验。打包和专用验收走静态前端。[日常账号客户端](docs/development-client.md)
 
-2026-11-14 用户要求：固定入口每次新启动先核对当前源码、来源记录与受管服务制品，
-再执行原增量编译及按需打包；App 启动前再次比较构建输入。相同代码的提交号前进可由
-canonical generator 的 `--refresh-provenance` 自动同步，实际协议／生成内容差异不能
-用刷新摘要放行。该入口可在契约检查后记录当前本地 Host 构建候选，仍为 release=false。
-不得绕过 `development_preflight.py` 或在运行中替换产物；变更和兼容边界见
-`docs/development-client.md`。日常检查不自动调用模型、修改数据库或晋升发布资格。
-
-同日追加：启动检查按前端、原生、外置资源、Host、worker、媒体组件分别判断，复用
-`scripts/development_build_plan.py` 的依赖与工具链摘要；不要退回“一处源码变化就重编
-全部组件”。Rust 嵌入资源/校验清单仍是原生编译输入。前端使用既有 Vite HMR，外置资源
-单独装配；构建前后全体输入检查和原有契约门禁不能因分组件复用而省略。
+图标由 `scripts/development-entry.swift` 和 `pnpm client:install-entry` 维护。图标会等待 Docker，账号启动器通过 Infra 的 `scripts/account-workflows.py` 管理账号工作流服务。按应用自身流程正常退出，保留服务的错误和业务数据。
 
 统一使用 pnpm，不混用 npm 或 yarn。提交 `pnpm-lock.yaml` 和 `src-tauri/Cargo.lock`，不提交 `node_modules/`、`dist/`、Rust `target/`、本地环境文件或生产凭据。
 
@@ -140,9 +119,7 @@ pnpm tauri:dev
 pnpm docs:build
 ```
 
-标准 `pnpm tauri:dev` 与显式别名 `pnpm tauri:demo-fast` 都必须启动完整 demo_fast 免登录环境，
-不得要求用户先输入白名单账号密码或启动 Keycloak/OIDC。只有明确的底层调试才使用
-`pnpm tauri:dev:raw`，它不代表完整业务环境已装配。
+`pnpm tauri:dev:raw` 供底层 Tauri 调试。账号登录、数据归属及实际业务验收使用上面的日常入口。
 
 默认 `pnpm test` / `make test` 使用 `demo_fast` 测试面；历史 S10D-H checker 只由显式
 `pnpm test:production-hardened` / `make test-production-hardened` 执行。不得通过刷新 digest

@@ -3,10 +3,10 @@ import { personalLoginEnabled } from "./personal-profile";
 type WorkspaceBinding = Readonly<{ prefix: string; label: string }>;
 let active: WorkspaceBinding | null = null;
 
-export function bindPersonalWorkspace(user: string, tenant: string) {
+export function bindPersonalWorkspace(user: string, tenant: string, nickname?: string | null) {
   const prefix = `yijie.account.${user}.${tenant}.`;
   if (active && active.prefix !== prefix) throw new Error("personal_workspace_changed");
-  active ??= { prefix, label: `账号 · ${user.slice(0, 8)}` };
+  active ??= { prefix, label: nickname ?? "用户" };
 }
 
 export function clearPersonalWorkspace() { active = null; }

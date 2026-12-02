@@ -389,6 +389,16 @@ describe("SkillMarketplacePage", () => {
     expect(wrapper.get(`button[aria-label="安装 跨境营销文案"]`)).toBeDefined();
   });
 
+  it("directs users without plugin access to their workspace administrator", async () => {
+    permissionState.canManage = false;
+    nativeMock.list.mockRejectedValueOnce(new SkillNativeClientError("permission-denied"));
+    const wrapper = mountPage();
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toContain("请联系管理员核对工作空间的权限配置");
+    wrapper.unmount();
+  });
+
   it("uses list and hides all mutation controls for plugin.read-only access", async () => {
     permissionState.canManage = false;
     const wrapper = mountPage();

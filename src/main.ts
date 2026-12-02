@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { personalLoginEnabled } from "./authorization/personal-profile";
+import { personalLoginEnabled, personalPageReloadEvent } from "./authorization/personal-profile";
 import {
   demoFastLocalProfileEnabled,
   shouldResetDemoFastStartupPath,
@@ -37,8 +37,20 @@ if ([featureDriverEnabled, feat128S7bRuntimeEnabled, feat128S10dRuntimeEnabled].
   }
 } else if (import.meta.env.VITE_YIJIE_LOGIN_PROFILE === "phone_sms") {
   if (!root || !personalLoginEnabled) throw new Error("personal_profile_invalid");
-  void Promise.all([import("vue"), import("./pages/access/PersonalLoginApp.vue"), import("./styles/main.css"), import("./styles/component-colors.css")])
-    .then(([{createApp}, {default: Login}]) => createApp(Login).mount(root));
+  document.documentElement.lang = "zh-CN";
+  document.title = "易界";
+  import.meta.hot?.on(personalPageReloadEvent, () => {
+    if (window.dispatchEvent(new Event(personalPageReloadEvent, { cancelable: true }))) {
+      window.location.reload();
+    } else {
+      console.info("此项前端改动需正常退出易界后重新打开，当前账号操作将继续。");
+    }
+  });
+  void Promise.all([
+    import("vue"), import("pinia"), import("./pages/access/PersonalLoginApp.vue"),
+    import("./styles/main.css"), import("./styles/component-colors.css"),
+  ])
+    .then(([{createApp}, {createPinia}, {default: Login}]) => createApp(Login).use(createPinia()).mount(root));
 } else {
   if (root === null) throw new Error("application_root_missing");
   void (async () => {

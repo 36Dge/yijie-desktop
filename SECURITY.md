@@ -8,7 +8,7 @@
 
 路径浮层的 messageFile 请求保持原规则。用户进一步明确要查看已生成文档的实际磁盘位置后，私有 schema 为 artifact／attachment 增加带 revision 的 locate 变体和 `locationSupported`。Native 先读取已授权来源，确认 revision，再由同 scope/session 的项目书签解析工作区；有界查找最多 4096 条目、8 层、64MiB 候选读取，仅返回格式／大小／完整 SHA-256 与预览一致的普通文件。macOS 内容读取使用 `O_NOFOLLOW_ANY` 等现有文件边界，返回前复核上下文和持久来源版本；不创建副本、不全盘扫描、不返回库文件路径或未校验的同名文件。未找到时返回明确错误。路径只保留在当前 toolbar 内存，身份、版本或标签变化即清除，迟到结果不复用。旧 Native 没有相应能力字段时，新 renderer 不发送扩展动作；产物／报告仍复用既有保存入口。
 
-### FEAT-164 原主目录部署
+### FEAT-164 原主目录部署记录（Demo 退役前）
 
 Owner要求从原主checkout构建运行。新[primary部署v3](docs/feat164-primary-deployment.md)仅将已审源码和受控新输出generation绑定到原日常Home；legacy1/2的分离来源约束保持。实际主checkout、源码commit/完整输入、制品、显式环境与D4/D5批准均重验；不复制旧授权、不自动刷新摘要、不执行D3、不改变Native身份/权限或计划grant。原源码WIP先独立可恢复保全，Runtime r5不改。没有新的模型/工具授权或隐式workflow恢复。
 
@@ -28,10 +28,9 @@ Owner已授权canonical本地日常入口启用专家。保持原App身份、SQL
 - 公开或生产模式不绕过 `yijie-api` 权限和审批策略；
 - 不在 fixtures 中保存真实商家数据。
 
-本地 `demo_fast` 是明确的快速验证例外：它不做用户登录，也不依赖 `yijie-api`/Keycloak 启动，
-而由 Rust 绑定固定的 local owner/tenant/capability 并继续执行 context、session、Artifact scope 校验。
-该例外只能由 `YIJIE_ENV=local + YIJIE_LOCAL_PROFILE=demo_fast` 的精确组合通过 canonical launcher
-启用；Agent Host loopback token 与 MiniMax Key 仍必须使用 owner-only 存储，不能暴露给 WebView。
+本机日常客户端通过短信账号认证，服务端核定用户与个人租户，Native 按账号隔离工作空间并校验会话、能力和资源范围。旧 Demo 的凭据、调度与数据根已退出活动服务。历史阶段的本机部署批准只适用于对应制品及有效期。[账号切换与恢复边界](../yijie/docs/features/FEAT-179-account-first-daily-demo-migration/09-release-and-rollback.md)
+
+日常签名调试窗口在原 `tauri://localhost` 来源加载账号前端。原生端只向本次启动在项目私有目录创建的 Unix 套接字请求前端资源，使用账号构建的 CSP。Vite 只收到工具链环境和公开的前端开关。本机回环 WebSocket 使用每次启动的路径与 Vite 令牌传递更新通知。打包及专用验收使用内嵌前端。[开发启动与更新范围](docs/development-client.md)
 
 FEAT-125 S5A 的原生 OIDC、Keychain 生命周期、loopback 回调和固定权限投影传输边界见
 [`docs/security/FEAT-125-S5A-security-matrix.md`](docs/security/FEAT-125-S5A-security-matrix.md)。
@@ -84,7 +83,7 @@ SQL26兼容reader先行，仅TimingFoundation允许写时间缓存。回退保�
 
 ### FEAT-155 经授权的日常接入（2026-09-25）
 
-本次Owner明确授权普通客户端接通日常库，替代以上阶段记录中的“尚未迁移日常库”现状。canonical local/demo_fast默认沿原路径使用SQL26/Store6；无新增schema或共享wire。启动selection只选兼容存储及固定Runtime，不授予计划执行、自动确认或草案工具权限。原单次/自动有限授权、前后台共享预约、未知不重投和正常退出保持；不顺带恢复未授权普通outbox。普通图片协商可共存，草案每轮仍验证真实native空工具/无继承回执。安全回退保留兼容reader、旧库与历史，不降级数据。
+本次Owner明确授权普通客户端接通日常库，替代以上阶段记录中的“尚未迁移日常库”现状。当时的 canonical local/demo_fast 沿原路径使用 SQL26/Store6；无新增schema或共享wire。启动selection只选兼容存储及固定Runtime，不授予计划执行、自动确认或草案工具权限。原单次/自动有限授权、前后台共享预约、未知不重投和正常退出保持；不顺带恢复未授权普通outbox。普通图片协商可共存，草案每轮仍验证真实native空工具/无继承回执。安全回退保留兼容reader、旧库与历史，不降级数据。
 
 Owner已明确移除防自动空闲睡眠与“睡眠后停止发送”；本修复不重新启用上述需求，也不增加系统通知、云调度或常驻服务。
 

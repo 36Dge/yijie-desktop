@@ -1,5 +1,7 @@
 # FEAT-164 D5 日常启用接口
 
+本文记录 FEAT-164 当时的构建与批准。旧 Demo 身份已在 FEAT-179 切换时退役，本机日常使用[签名账号客户端](development-client.md)。
+
 2026-10-27。Owner 本轮明确要求执行并完成 D5、解决阻塞。增量 contract-impact=semantic，权威为 Desktop 私有部署接口；公共 wire、Native command/数据库/权限策略、Host 与 Runtime N/A（均不改变）。Producer 是已授权的本机部署操作，consumer 是同源 canonical launcher/helper；Owner 为当前需求负责人。本记录先于实现定义范围，不代表已启用成功。
 
 D3/D4 的 schema1 短期绑定完整保持：24小时内、零模型调用、无派发工作、D4必须暂停。schema2 仅用于 D5，采用独立 `feat164-daily-activated-homes-v2` policy，固定 identity、原Native/Host/Runtime Home、provider文件引用、workflow原来源以及精确制品回执。批准记录包含 Owner reference/时点、active、ADR-0022与single-owner-local-only范围、D4证据和本次激活预检摘要、允许K3.1 Pro、现有Native用户/计划授权策略、workflow existing-ready-only及本次验收0调用。

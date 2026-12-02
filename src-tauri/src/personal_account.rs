@@ -33,15 +33,66 @@ fn directory(app: &AppHandle) -> Result<PathBuf, CommandError> {
 #[tauri::command]
 pub(crate) async fn personal_login(
     app: AppHandle,
+    webview: tauri::Webview,
     auth: State<'_, NativeAuthRuntime>,
-) -> Result<(), CommandError> {
-    let folder = directory(&app)?;
-    if folder.join("logout-pending").exists() {
-        auth.finish_personal_logout().await?;
-        std::fs::remove_file(folder.join("logout-pending"))
-            .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
+    on_link_ready: Option<tauri::ipc::JavaScriptChannelId>,
+    include_nickname: Option<bool>,
+) -> Result<Option<String>, CommandError> {
+    if webview.label() != "main" {
+        return Err(NativeAuthError::Disabled.into());
     }
-    auth.personal_login().await.map_err(Into::into)
+    let folder = directory(&app)?;
+    let channel = on_link_ready.map(|id| id.channel_on(webview));
+    let nickname = auth.personal_login(&folder.join("logout-pending"), |epoch| {
+        channel.is_some_and(|c| c.send(epoch).is_ok())
+    })
+    .await?;
+    Ok(nickname.filter(|_| include_nickname == Some(true)))
+}
+
+#[tauri::command]
+pub(crate) fn personal_copy_login_link(
+    webview: tauri::Webview,
+    attempt: u64,
+) -> Result<(), CommandError> {
+    if webview.label() != "main" {
+        return Err(NativeAuthError::Disabled.into());
+    }
+    directory(webview.app_handle())?;
+    #[cfg(target_os = "macos")]
+    return personal::with_login_link(attempt, |url| {
+        write_login_link(&objc2_app_kit::NSPasteboard::generalPasteboard(), url)
+    }).map_err(Into::into);
+    #[cfg(not(target_os = "macos"))]
+    Err(NativeAuthError::Disabled.into())
+}
+
+#[cfg(target_os = "macos")]
+fn write_login_link(
+    board: &objc2_app_kit::NSPasteboard,
+    url: &url::Url,
+) -> Result<(), NativeAuthError> {
+    use objc2_app_kit::NSPasteboardTypeString;
+    use objc2_foundation::NSString;
+    let text = NSString::from_str(url.as_str());
+    board.clearContents();
+    if board.setString_forType(&text, unsafe { NSPasteboardTypeString }) {
+        Ok(())
+    } else {
+        Err(NativeAuthError::TransportFailed)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn login_guide_pasteboard_round_trip() {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    let url = url::Url::parse("https://localhost/login?test=manual").unwrap();
+    write_login_link(&board, &url).unwrap();
+    let text = board.stringForType(unsafe { NSPasteboardTypeString }).unwrap();
+    assert_eq!(text.to_string(), url.as_str());
+    board.clearContents();
 }
 #[tauri::command]
 pub(crate) async fn personal_cancel_login(

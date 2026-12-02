@@ -1,9 +1,6 @@
 # Architecture
 
-`yijie-desktop` 是卖家的唯一客户端入口。公开或生产形态通过 `yijie-api` 创建和查询任务；本地
-`demo_fast` 形态使用 Rust 固定身份/租户投影和本地 public-task binding，不依赖 API 或 IdP 启动。
-两种形态都通过本地或云端 `yijie-agent-host` 驱动 Codex Runtime，并展示工具调用审批和任务结果。
-UI 组件库使用 Naive UI。
+`yijie-desktop` 是卖家的 Mac 客户端。日常账号版通过系统浏览器完成短信认证，Rust 处理 OIDC 回调并向账号 API 核对个人租户和权限。桌面端按账号启动专属 Host，后者驱动 Codex Runtime 执行任务。UI 使用 Naive UI 展示任务结果与审批。
 
 ## 目录
 
@@ -18,18 +15,11 @@ Tauri 只启用主窗口所需的最小 capability。WebView CSP 仅允许本地
 
 FEAT-125 S5A 将 OIDC code flow、系统浏览器打开、loopback callback、token 刷新和
 `GET /v1/me/tenants` / `GET /v1/me/capabilities` 固定传输保留在 Rust 边界内。WebView
-不接收 access/refresh token，也不能传入 URL、HTTP method、任意 header 或 body。该能力默认关闭；
-生产 IdP 与 API origin 在 G3/G5 前不得配置或激活。
+不接收 access/refresh token，也不能传入 URL、HTTP method、任意 header 或 body。本机账号启动器配置专属 IdP 和 API。生产 IdP 与 API origin 仍受独立发布门禁约束。
 
-## Local Demo direct-entry
+## 本机日常身份
 
-`YIJIE_ENV=local + YIJIE_LOCAL_PROFILE=demo_fast` 只用于快速本地业务验证。标准入口是
-`pnpm tauri:dev`，`pnpm tauri:demo-fast` 是同一启动器的显式别名；启动器同时设置
-renderer/native profile、清除 OIDC/白名单/专项测试残留，
-Desktop 启动后直接进入 `/chat`。该模式不显示或接收账号、密码、登录、退出登录，不请求
-`/v1/me/*` 或 `/v2/tasks`。Rust 仍严格校验固定 owner、tenant、authorization revision、capability、
-session 与 Artifact scope；Agent Host 的 owner-only loopback token 和 MiniMax Key 文件仍作为机器凭据保留。
-缺少精确 local conjunction 时继续使用原鉴权路径。决策见中央仓 ADR-0018。
+桌面快捷方式和 `pnpm client:dev` 使用签名账号客户端。账号服务确定数据归属，原生端按用户和租户打开个人存储并校验权限。旧固定 Demo 身份已退出活动服务，获准资产由指定个人账号承接，旧聊天与定时计划保留在封存来源。[日常启动](development-client.md) · [数据交接](../../yijie/docs/features/FEAT-179-account-first-daily-demo-migration/10-delivery-summary.md)
 
 ## FEAT-128 Structured Artifact native boundary
 

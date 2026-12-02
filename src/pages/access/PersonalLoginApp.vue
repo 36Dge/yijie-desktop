@@ -1,36 +1,46 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type App as VueApp } from "vue";
+import { personalPageReloadEvent } from "../../authorization/personal-profile";
 import { personalLogoutEvent } from "../../authorization/personal-logout";
 import { createPinia } from "pinia";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { createApp } from "vue";
 import { bindPersonalWorkspace, clearPersonalWorkspace, workspaceStorage } from "../../authorization/personal-workspace";
 import type { components } from "../../api/generated/personal-accounts.gen";
+import PersonalLoginGuide, { type LoginGuidePhase } from "./PersonalLoginGuide.vue";
 
 type Workspace = components["schemas"]["PersonalWorkspace"];
 type Preview = {run:string;opening:number;staged_rows:number;source_net:number;published:number;actual_balance:number;imported_first_page:number;head:string};
 const preview=ref<Preview|null>(null);
 const previewValue=ref<HTMLElement|null>(null);
 const points=(amount:number)=>(amount/100).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
-const phase = ref<"preview"|"login" | "waiting" | "opening" | "recover" | "ready" | "closing">("login");
+const phase = ref<LoginGuidePhase | "preview" | "ready">("login");
 const note = ref("");
+const linkAttempt = ref<number | null>(null);
+const copying = ref(false);
 const qualifyEnabled = ref(false);
 const accountCandidate = import.meta.env.VITE_YIJIE_ACCOUNT_CANDIDATE === "true";
 const binding = ref<"available" | "pending" | "done" | "failed">("available");
 const business = ref<HTMLElement | null>(null);
 const mounted = shallowRef<VueApp | null>(null);
 let generation = 0;
-let freshlyVerified = false;
 let logoutPending = false;
+let verifiedNickname: string | null = null;
+
+function clearAccount() {
+  verifiedNickname = null;
+  clearPersonalWorkspace();
+}
 
 async function openWorkspace(epoch: number) {
   phase.value = "opening";
   const workspace = await invoke<Workspace>("personal_open_workspace", {selected: null});
   if (epoch !== generation) return;
   if (!workspace.user_id || !workspace.tenant_id) throw Error("invalid workspace");
-  bindPersonalWorkspace(workspace.user_id, workspace.tenant_id);
+  bindPersonalWorkspace(workspace.user_id, workspace.tenant_id, verifiedNickname);
   const observed=await invoke<Preview|null>("personal_read_transfer_preview");
-  if (observed && epoch===generation) {
+  if (epoch !== generation) return;
+  if (observed) {
     preview.value=observed;phase.value="preview";await nextTick();
     if (!previewValue.value?.isConnected || previewValue.value.getBoundingClientRect().width<=0 ||
         previewValue.value.textContent!==points(observed.published)) throw Error("preview unavailable");
@@ -45,6 +55,7 @@ async function openWorkspace(epoch: number) {
     preview.value=null;phase.value="opening";
   }
   const prefs=await invoke<Record<string,string>|null>("personal_migration_preferences");
+  if (epoch !== generation) return;
   if (prefs) {
     const allowed: Record<string, readonly string[]> = {
       "yijie.desktop.ui.sidebar.v1": ["expanded","collapsed"],
@@ -89,33 +100,75 @@ function workspaceMessage(error: unknown) {
 }
 
 async function begin() {
-  if (phase.value === "waiting" || phase.value === "opening" || phase.value === "closing" || phase.value === "ready") return;
-  const epoch = ++generation; freshlyVerified = false;
-  phase.value = "waiting"; note.value = "请在系统浏览器中验证手机号。";
+  if (phase.value !== "login") return;
+  const epoch = ++generation;
+  let verified = false;
+  linkAttempt.value = null;
+  copying.value = false;
+  note.value = "";
+  phase.value = "waiting";
   try {
-    await invoke("personal_login");
+    const onLinkReady = new Channel<number>();
+    onLinkReady.onmessage = (attempt) => {
+      if (epoch === generation && phase.value === "waiting") linkAttempt.value = attempt;
+    };
+    const nickname = await invoke<string | null>("personal_login", { onLinkReady, includeNickname: true });
     if (epoch !== generation) return;
-    freshlyVerified = true;
+    verifiedNickname = nickname;
+    linkAttempt.value = null;
+    note.value = "";
+    verified = true;
     await openWorkspace(epoch);
   } catch (error) {
     if (epoch === generation) {
-      phase.value = freshlyVerified ? "recover" : "login";
-      note.value = freshlyVerified ? workspaceMessage(error) : "登录尚未完成，请重新打开登录页。";
+      linkAttempt.value = null;
+      phase.value = verified ? "recover" : "login";
+      if (verified) note.value = workspaceMessage(error);
+      else {
+        const code = (error as {code?: string} | null)?.code;
+        note.value = code === "native_auth_login_cancelled" ? "已取消本次登录。"
+          : code === "native_auth_session_expired" ? "登录链接已过期，请重新登录。"
+          : "登录尚未完成，请点击登录重新打开浏览器。";
+      }
     }
   }
 }
+async function copyLoginLink() {
+  const attempt = linkAttempt.value;
+  if (phase.value !== "waiting" || attempt === null || copying.value) return;
+  copying.value = true;
+  try {
+    await invoke("personal_copy_login_link", { attempt });
+    if (linkAttempt.value === attempt) note.value = "登录链接已复制，可粘贴到本机浏览器。";
+  } catch {
+    if (linkAttempt.value === attempt) note.value = "复制失败，请重新复制或重新发起登录。";
+  } finally {
+    if (linkAttempt.value === attempt) copying.value = false;
+  }
+}
 async function retryWorkspace() {
+  if (phase.value !== "recover") return;
   const epoch = generation;
+  note.value = "";
   try { await openWorkspace(epoch); }
   catch (error) {
     if (epoch === generation) { phase.value = "recover"; note.value = workspaceMessage(error); }
   }
 }
-async function cancel() {
-  ++generation; freshlyVerified=false;
+async function cancel(restart = false) {
+  if (phase.value !== "waiting" && phase.value !== "opening") return;
+  const epoch = ++generation;
+  clearAccount();
+  linkAttempt.value = null;
+  copying.value = false;
+  phase.value = "resetting";
+  note.value = "";
   try { await invoke("personal_cancel_login"); }
-  catch { await logout(); return; }
-  phase.value = "login"; note.value = "已取消本次登录。";
+  catch { if (epoch === generation) await logout(); return; }
+  if (epoch !== generation) return;
+  phase.value = "login";
+  if (restart) await begin();
+  else note.value = "已取消本次登录。";
 }
 async function qualifyHost() {
   if (phase.value!=="ready" || binding.value==="pending" || binding.value==="done") return;
@@ -134,7 +187,7 @@ async function logout() {
   if (logoutPending) return;
   logoutPending = true;
   ++generation;
-  clearPersonalWorkspace();
+  clearAccount();
   phase.value="closing";
   note.value="正在安全退出账号…";
   mounted.value?.unmount();
@@ -144,15 +197,23 @@ async function logout() {
   finally { logoutPending = false; }
 }
 
+// Vue handles ordinary component updates. A full reload can discard the
+// in-flight OIDC callback, the nested business app or an active task.
+function protectActiveSession(event: Event) {
+  if (phase.value !== "login") event.preventDefault();
+}
+
 onMounted(() => {
+  if (import.meta.env.DEV) window.addEventListener(personalPageReloadEvent, protectActiveSession);
   window.addEventListener(personalLogoutEvent, logout);
-  void invoke<boolean>("personal_qualification_enabled").then(value => {qualifyEnabled.value=value;});
+  void invoke<boolean>("personal_qualification_enabled").then(value => {qualifyEnabled.value=value;}).catch(() => {});
   window.history.replaceState(null, "", "/login");
-  void begin();
 });
 onBeforeUnmount(() => {
+  if (import.meta.env.DEV) window.removeEventListener(personalPageReloadEvent, protectActiveSession);
   ++generation;
-  clearPersonalWorkspace();
+  if (phase.value === "waiting") void invoke("personal_cancel_login").catch(() => {});
+  clearAccount();
   mounted.value?.unmount();
   window.removeEventListener(personalLogoutEvent, logout);
 });
@@ -168,19 +229,12 @@ onBeforeUnmount(() => {
       <p role="status">正在等待负责人确认数据交接。</p>
     </section>
   </main>
-  <main v-else-if="phase !== 'ready'" class="personal-login">
-    <section aria-labelledby="personal-heading">
-      <h1 id="personal-heading">登录易界</h1>
-      <p role="status" aria-live="polite">{{ phase === "opening" ? "正在打开个人工作空间…" : note }}</p>
-      <template v-if="phase === 'recover'">
-        <button type="button" @click="retryWorkspace()">重试打开工作空间</button>
-        <button type="button" @click="logout">切换账号</button>
-      </template>
-      <button v-if="phase === 'closing'" type="button" @click="logout">重试退出</button>
-      <button v-if="phase === 'login'" type="button" @click="begin">重新打开登录页</button>
-      <button v-if="phase === 'waiting' || phase === 'opening'" type="button" @click="cancel">取消</button>
-    </section>
-  </main>
+  <PersonalLoginGuide
+    v-else-if="phase !== 'ready' && phase !== 'preview'"
+    :phase="phase" :note="note" :can-copy="linkAttempt !== null && !copying"
+    @login="begin" @copy="copyLoginLink" @restart="cancel(true)" @cancel="cancel()"
+    @retry-workspace="retryWorkspace" @logout="logout"
+  />
   <aside v-if="qualifyEnabled && phase === 'ready'" class="personal-qualify"><button type="button" :disabled="binding === 'pending' || binding === 'done'" @click="qualifyHost">{{ accountCandidate ? "核验账号登录" : "验证 Host 绑定" }}</button><span role="status">{{ binding === "done" ? "核验完成" : binding === "failed" ? "核验未完成，可重试" : "" }}</span></aside>
   <div ref="business" v-show="phase === 'ready'" class="personal-business" />
 </template>
@@ -189,7 +243,6 @@ onBeforeUnmount(() => {
 .personal-login section { max-width: 32rem; padding: 3rem; }
 .personal-login h1 { font-size: 2rem; }
 .personal-login p { margin: 1rem 0 1.6rem; }
-.personal-login button { padding: .55rem 1rem; margin-right: .5rem; border: 1px solid currentColor; border-radius: .5rem; cursor: pointer; }
 .personal-business { height: 100vh; }
 .personal-qualify { position: fixed; right: 1rem; bottom: .5rem; z-index: 100; display: flex; align-items: center; gap: .5rem; }
 </style>

@@ -1,7 +1,7 @@
-"""Fixed local development client: HMR, incremental builds, original daily data.
+"""Open the signed personal account client used by the daily desktop shortcuts.
 
-Private deployment interface v4. Source preflight, canonical incremental builds;
-fixed macOS dev bundle/HMR, no installer, backup, migration or model dispatch.
+Explicit legacy UI qualification is limited to original installations whose
+Demo identity has not been retired.
 """
 import argparse
 import hashlib

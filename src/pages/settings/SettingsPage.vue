@@ -188,7 +188,7 @@ async function selectTenant(tenantId: string): Promise<void> {
         <div v-if="demoFastLocalProfileEnabled" class="access-state" role="status">
           <h2>本地快速验证模式</h2>
           <n-text>
-            当前进程已自动绑定本地 Demo 身份与工作空间，无需登录、账号或密码。
+            此构建使用本地验证工作空间。日常使用请打开「易界.app」并登录个人账号。
           </n-text>
         </div>
 

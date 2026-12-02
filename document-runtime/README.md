@@ -13,7 +13,7 @@ python3 -B scripts/check-document-runtime.py
 python3 -B scripts/build-document-application.py
 ```
 
-这些是构建机命令。安装产物不需要 Python、Node、编译器、系统 Office、源码仓库或 Docker。完整应用候选由 Tauri 构建，内含 Host、原生 Runtime、artifact MCP、文档包；入口 `src-tauri/src/document_application.rs` 在创建线程前绑定经编译摘要固定的包。普通文档启动不调用 workflow ensure/ready；已有开发入口保留，可用 `YIJIE_FEAT171_DOCUMENT_RUNTIME=true pnpm client:dev` 选择同一包与已冻结的文档候选来源。没有自动安装、替换日常应用或发布。
+这些是构建机命令。安装产物不需要 Python、Node、编译器、系统 Office、源码仓库或 Docker。完整应用候选由 Tauri 构建，内含 Host、原生 Runtime、artifact MCP、文档包；入口 `src-tauri/src/document_application.rs` 在创建线程前绑定经编译摘要固定的包。普通文档候选按本节的专用打包流程启动。日常账号客户端由[账号启动器](../docs/development-client.md)构建。
 
 包内唯一对外文档解释器是源构建的 CPython 3.12.16。固定十二个 Python runtime packages；构建字体的 fonttools 不进入运行包。移除自有 Python 的 ensurepip、venv、Tk/IDLE 和辅助命令入口；无 pip/bootstrap 或用户 site 回退。LibreOffice 官方 26.8.2 arm64 发行件的可执行字节保留；仅在新的应用资源装配中加入私有字体，不覆盖上游已安装/签名应用。LibreOffice 自身内部包含的 Python/Java 等组件保留其来源与许可证，不作为文档生成环境暴露，也不启用宏/Java功能。资源重装配后不能声称继承上游完整签名；当前产物是未签名本地候选。
 
@@ -25,7 +25,7 @@ LibreOffice 的平台 IPC 不在默认原生 workspace sandbox 内。helper 在�
 
 DOCX/PPTX 默认版式，正文可切换；XLSX 默认数据表，支持版式/图表；有界文本和CSV可继续阅读。版式暂不可用时展示明确标记的正文投影。复用现有v12文件事件/资源/ACK、Native持久保存和7天保留，不新建数据库表、版本树或执行ledger。每次编辑写新路径，新旧原件独立。`get_artifact_status` 的 committed 只来源于同代际 Native ACK，unknown 不触发重做。
 
-旧源码开发客户端的 Native 历史不能自动配给新的空 Host/Runtime Homes。完整包入口会拒绝这种不匹配，日常开发仍用原入口及原Homes；已安装候选正常更新继续沿用自己的应用目录。签名、公证、发布、干净macOS14/8GiB现场、真实模型与实际GUI全链验收分别记录，未通过不得标成D4完成。
+旧源码开发客户端的 Native 历史不能自动配给新的空 Host/Runtime Homes。完整包入口会拒绝这种不匹配，日常账号版按个人账号和租户打开各自的存储；已安装候选正常更新继续沿用自己的应用目录。签名、公证、发布、干净macOS14/8GiB现场、真实模型与实际GUI全链验收分别记录，未通过不得标成D4完成。
 
 2026-11-09 复审：创建/重算先校验同目录暂存文件，再以不覆盖的原子操作发布最终路径；失败不留下占用目标名的半成品。文本模板保留表格；XLSX 允许 Calc 等价的跨表引号规范化，并区分显式空文本公式缓存与缺少缓存。快速模板按各格式指南说明字段；复杂对象仍使用同包库。
 

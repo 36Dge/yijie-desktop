@@ -6,15 +6,19 @@
 
 2026-10-07。按照需求/设计包逐步实现，当前完成目录、管理面和聊天入口基础；真实连接器执行尚未开放。
 
-## 正常入口
+## 账号版连接器入口
+
+从「易界.app」登录后，通过侧栏「连接器」管理当前账号的安装与授权。旧 Demo 的商户凭据已封存，迁入的安装记录按各服务提示重新授权。[账号交接记录](../../yijie/docs/features/FEAT-179-account-first-daily-demo-migration/08-verification-report.md)
+
+## 2026-10-08 原 Demo 连接器接入记录
 
 2026-10-08 启动入口修复：用户要求新启动的日常客户端显示连接器。排查确认，当前 Native 和 Vite 进程均带有 `YIJIE_MARKET_CONNECTORS_ENABLED=false` / `VITE_YIJIE_MARKET_CONNECTORS_ENABLED=false`，来源是启动器仍使用早期候选的默认关闭值。因此 Composer、侧栏和路由被一致隐藏，而不是卡片布局或权限菜单移位导致。
 
 `contract-impact = breaking`（本地默认启动配置）：本仓 `scripts/run-local-demo-fast.sh` 是该配置的权威源，producer 为启动器，consumers 为 Desktop Native、Vite 和既有 Agent Host。普通日常 `local + demo_fast` 且启用当前 chat-models Runtime 时，连接器改为默认开启；Native 与 renderer 始终使用同一解析值。用户已明确授权恢复入口。现有 API/IPC、权限校验、存储格式和固定来源检查不变，无公共 wire 变更，Contracts 新 pin 为 N/A。已有安装、启用、授权和逐次批准规则不变，不自动安装或启用任何服务。
 
-原生验收还发现第二处启动冲突：旧 FEAT-128 图片生成会设置 `Runtime.DynamicToolsEnabled=true`，但既有 Host `internal/app/market_config.go` 明确拒绝 market 与旧 dynamic tools 并用。开启连接器时，启动器必须同步关闭旧 FEAT-128 图片工具，不修改或放宽 Host 准入。此变化影响默认入口的旧图片能力，因此按最高风险从 semantic 更新为 breaking。兼容窗口保留完整旧分支：`YIJIE_MARKET_CONNECTORS_ENABLED=false pnpm tauri:demo-fast:app` 可恢复普通入口原有图片工具配置；stable、旧模型和隔离候选不自动开启连接器。无需删库、降级 schema 或更改凭据。此为本地候选启动修复，不是生产发布。
+原生验收还发现第二处启动冲突：旧 FEAT-128 图片生成会设置 `Runtime.DynamicToolsEnabled=true`，但既有 Host `internal/app/market_config.go` 明确拒绝 market 与旧 dynamic tools 并用。开启连接器时，启动器必须同步关闭旧 FEAT-128 图片工具，不修改或放宽 Host 准入。此变化影响默认入口的旧图片能力，因此按最高风险从 semantic 更新为 breaking。当时的兼容窗口允许关闭连接器以恢复旧图片工具；stable、旧模型和隔离候选没有自动启用连接器。无需删库、降级 schema 或更改凭据。此为本地候选启动修复，不是生产发布。
 
-沿用 `scripts/run-local-demo-fast.sh`（`pnpm tauri:dev`、`pnpm tauri:demo-fast`、`pnpm tauri:demo-fast:app`）。仍要求 `local + demo_fast` 及当前 chat-models Runtime；不改变 public/production。启动使用原本地数据库和已有前向迁移，不把该入口当成独立空白测试数据。
+该次验收使用原 `scripts/run-local-demo-fast.sh`。仍要求 `local + demo_fast` 及当前 chat-models Runtime；不改变 public/production。启动使用原本地数据库和已有前向迁移，不把该入口当成独立空白测试数据。
 
 启动修复验证：34 项定向检查通过，包含直接执行启动器纯配置片段的六种组合（日常默认、显式关闭、旧模型、隔离候选、stable、显式候选开启），并确认 Native / Vite 值一致，连接器开启时旧图片工具关闭、显式回退时保留原配置；导航与权限条件回归通过。`bash -n`、前端 lint / 类型检查、前端构建和文档构建通过。完整 `make lint` 已通过前端与契约检查，但在既有 Native 连接器文件的 `cargo fmt --check` 差异处停止，未修改无关 Rust 文件。一个旧启动器测试仍断言 provider 参数直接内联；已按 FEAT-157 现有 provider 数组转发更新断言，没有更改凭据或 provider 行为。
 

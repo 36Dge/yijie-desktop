@@ -164,7 +164,7 @@ describe("Settings local demo profile", () => {
     const wrapper = await mountDemoFastSettings();
 
     expect(wrapper.text()).toContain("本地快速验证模式");
-    expect(wrapper.text()).toContain("无需登录");
+    expect(wrapper.text()).toContain("日常使用请打开「易界.app」并登录个人账号");
     expect(wrapper.find("#local-login-username").exists()).toBe(false);
     expect(wrapper.find("#local-login-password").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("登录或更换账户");
