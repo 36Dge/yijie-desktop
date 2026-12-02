@@ -12,7 +12,11 @@ pub enum PermissionMode {
 
 impl PermissionMode {
     pub(super) fn new_chat_default() -> Self {
-        if enabled() && !crate::native_auth::personal::requested() { Self::Full } else { Self::Ask }
+        if enabled() {
+            Self::Full
+        } else {
+            Self::Ask
+        }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -48,6 +52,75 @@ impl PermissionState {
             self.mode
         }
     }
+}
+
+// Workspace-only approvals issued by older account clients cannot authorize
+// machine-wide access. Older writers never populate this consent ledger.
+pub(super) fn upgrade_workspace_consent(
+    db: &mut rusqlite::Connection,
+    scope: &super::database::ChatScope,
+) -> Result<(), ChatError> {
+    use super::error::map_sqlite_error;
+    use rusqlite::params;
+    let tx = db.transaction().map_err(map_sqlite_error)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS personal_machine_consents (
+        owner_user_id TEXT NOT NULL, tenant_id TEXT NOT NULL, resource TEXT NOT NULL,
+        PRIMARY KEY(owner_user_id,tenant_id,resource))",
+    )
+    .map_err(map_sqlite_error)?;
+    let ids = params![scope.owner_user_id, scope.tenant_id];
+    if tx
+        .execute(
+            "INSERT OR IGNORE INTO personal_machine_consents VALUES(?1,?2,'upgrade')",
+            ids,
+        )
+        .map_err(map_sqlite_error)?
+        == 1
+    {
+        tx.execute(
+            "UPDATE chat_permission_preferences SET full_access_confirmed=0
+            WHERE owner_user_id=?1 AND tenant_id=?2",
+            ids,
+        )
+        .map_err(map_sqlite_error)?;
+        tx.execute(
+            "UPDATE chat_task_permissions SET mode='ask' WHERE mode='full' AND session_id IN
+            (SELECT id FROM chat_sessions WHERE owner_user_id=?1 AND tenant_id=?2)",
+            ids,
+        )
+        .map_err(map_sqlite_error)?;
+    }
+    tx.commit().map_err(map_sqlite_error)
+}
+
+pub(super) fn machine_consent(
+    db: &rusqlite::Connection,
+    owner: &str,
+    tenant: &str,
+    resource: &str,
+) -> Result<bool, ChatError> {
+    if !crate::native_auth::personal::requested() {
+        return Ok(true);
+    }
+    db.query_row("SELECT EXISTS(SELECT 1 FROM personal_machine_consents WHERE owner_user_id=?1 AND tenant_id=?2 AND resource=?3)",
+        rusqlite::params![owner,tenant,resource], |row| row.get(0)).map_err(super::error::map_sqlite_error)
+}
+
+pub(super) fn record_machine_consent(
+    db: &rusqlite::Connection,
+    owner: &str,
+    tenant: &str,
+    resource: &str,
+) -> Result<(), ChatError> {
+    if crate::native_auth::personal::requested() {
+        db.execute(
+            "INSERT OR IGNORE INTO personal_machine_consents VALUES(?1,?2,?3)",
+            rusqlite::params![owner, tenant, resource],
+        )
+        .map_err(super::error::map_sqlite_error)?;
+    }
+    Ok(())
 }
 
 // Same-source adapter for the dedicated Host Runtime permissions OpenAPI.
@@ -184,13 +257,66 @@ impl RuntimeApprovalSnapshot {
 
 pub fn enabled() -> bool {
     std::env::var("YIJIE_RUNTIME_PERMISSIONS_ENABLED").as_deref() == Ok("true")
-        && (crate::native_auth::personal::requested() || crate::local_profile::LocalRuntimeProfile::from_environment()
-            .is_ok_and(|p| p.is_demo_fast()))
+        && (crate::native_auth::personal::requested()
+            || crate::local_profile::LocalRuntimeProfile::from_environment()
+                .is_ok_and(|p| p.is_demo_fast()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_consent_upgrade_is_scoped_and_idempotent() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE chat_sessions(id TEXT PRIMARY KEY,owner_user_id TEXT,tenant_id TEXT);
+            CREATE TABLE chat_task_permissions(session_id TEXT, mode TEXT);
+            CREATE TABLE chat_permission_preferences(owner_user_id TEXT,tenant_id TEXT,full_access_confirmed INTEGER);").unwrap();
+        let scope = super::super::database::ChatScope::new(
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+        )
+        .unwrap();
+        let ids = rusqlite::params![scope.owner_user_id, scope.tenant_id];
+        db.execute("INSERT INTO chat_sessions VALUES('own',?1,?2)", ids)
+            .unwrap();
+        db.execute(
+            "INSERT INTO chat_permission_preferences VALUES(?1,?2,1)",
+            ids,
+        )
+        .unwrap();
+        db.execute_batch(
+            "INSERT INTO chat_sessions VALUES('other','other-owner','other-tenant');
+            INSERT INTO chat_task_permissions VALUES('own','full'),('other','full');",
+        )
+        .unwrap();
+        upgrade_workspace_consent(&mut db, &scope).unwrap();
+        let mode = |db: &rusqlite::Connection, session: &str| {
+            db.query_row(
+                "SELECT mode FROM chat_task_permissions WHERE session_id=?1",
+                [session],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(mode(&db, "own"), "ask");
+        assert_eq!(mode(&db, "other"), "full");
+        let confirmed: bool = db
+            .query_row(
+                "SELECT full_access_confirmed FROM chat_permission_preferences",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!confirmed);
+        db.execute(
+            "UPDATE chat_task_permissions SET mode='full' WHERE session_id='own'",
+            [],
+        )
+        .unwrap();
+        upgrade_workspace_consent(&mut db, &scope).unwrap();
+        assert_eq!(mode(&db, "own"), "full");
+    }
+
     #[test]
     fn feat152_permission_state_matches_private_contract() {
         let schema: serde_json::Value = serde_json::from_str(include_str!(

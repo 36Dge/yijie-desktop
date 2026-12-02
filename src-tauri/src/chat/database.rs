@@ -1069,6 +1069,9 @@ impl ChatRepository {
                 migrations::migrate_to_target(&mut connection, migrations::SCHEDULE_PERMISSION_SCHEMA_VERSION)?;
             }
         }
+        if crate::native_auth::personal::requested() {
+            super::runtime_permissions::upgrade_workspace_consent(&mut connection, &scope)?;
+        }
         protect_database_files(&database_path)?;
         let mut repository = Self {
             schedule_background_only: false,
@@ -4805,6 +4808,9 @@ impl ChatRepository {
         }
         let tx = self.connection.transaction().map_err(map_sqlite_error)?;
         let confirms_full = mode == PermissionMode::Full && confirm_full;
+        if confirms_full {
+            super::runtime_permissions::record_machine_consent(&tx, &self.scope.owner_user_id, &self.scope.tenant_id, "interactive")?;
+        }
         if let Some(id) = session_id {
             if confirms_full {
                 tx.execute(
@@ -9361,7 +9367,7 @@ fn draft_permission(
     };
     Ok(PermissionState {
         mode,
-        full_access_confirmed,
+        full_access_confirmed: full_access_confirmed && super::runtime_permissions::machine_consent(db, owner, tenant, "interactive")?,
         busy: false,
     })
 }

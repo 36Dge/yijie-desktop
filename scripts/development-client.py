@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import feat164_primary as primary
 import feat162_build_cache as build_cache
 import development_preflight as preflight
+from daily_product import media_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -155,6 +156,8 @@ def start(bundle_for_ui=False, tool_search_meter=False, document_meter=False, me
         for name in ("host-home","codex-home"):
             directory=acceptance/name;directory.mkdir(parents=True,mode=0o700,exist_ok=True);primary.directory(directory)
         env.update(YIJIE_MARKET_LOCAL_ACCEPTANCE=market_acceptance,VITE_YIJIE_MARKET_LOCAL_ACCEPTANCE=market_acceptance,YIJIE_BUILTIN_WEB_ENABLED="false")
+    if skill_acceptance is None and market_acceptance is None and not any((tool_search_meter, document_meter, media_meter)):
+        env.update(media_environment(ROOT))
     if build_only:
         env["YIJIE_DEVELOPMENT_BUILD_ONLY"]="true"
     if skill_acceptance is not None:

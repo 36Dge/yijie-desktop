@@ -6,7 +6,7 @@ import type { YjIconName } from "../../icons/registry";
 import { conversationActivityPresentation, traceCurrentStatus, traceIsLive } from "../../domain/conversation-activity-presentation";
 import { groupConversationTurnOutput, type ConversationTurnReadingNode } from "../../domain/conversation-turn-output";
 import ChatTurnCredits from "./ChatTurnCredits.vue";
-import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
+import { dailyProductEnabled } from "../../authorization/local-profile";
 import { completedTurnAnswer } from "../../domain/conversation-process";
 import { conversationDiagnosticMessage } from "../../domain/conversation-diagnostics";
 import { chatTracePresentationKey, createChatTracePresentationStore } from "../../stores/chat-trace-presentation.store";
@@ -18,7 +18,7 @@ import ChatTurnPlan from "./ChatTurnPlan.vue";
 import ChatTraceNotices from "./ChatTraceNotices.vue";
 import ChatThinkingIndicator from "./ChatThinkingIndicator.vue";
 import ChatDeepThinking from "./ChatDeepThinking.vue";
-import { conversationReasoningSummary } from "../../domain/conversation-reasoning-summary";
+import { conversationReasoningSummary, projectedReasoningItems } from "../../domain/conversation-reasoning-summary";
 import { useActivitySummary } from "./useActivitySummary";
 import type { ChatTimelineDisclosureChange } from "./ChatTimelineItemShell.vue";
 import type { ChatApprovalDecisionChange, ChatApprovalTransientState } from "./ChatCommandItem.vue";
@@ -59,7 +59,9 @@ watch([() => props.turn.identity, hasReadableFinal], ([turnIdentity, readable]) 
 const answerStarted = computed(() => choices.has(`${props.turn.identity}:final-started`));
 const nativeLiveProgress = computed(() => traceIsLive(props.turn));
 const reasoningSummary = computed(() => conversationReasoningSummary(props.turn, nativeLiveProgress.value));
-const hasProcess = computed(() => Boolean(props.turn.plan || ((answerStarted.value || completedAnswerId.value) && reasoningSummary.value)) || nodes.value.some(isProcess));
+const providerContent = computed(() => projectedReasoningItems(props.turn, "content"));
+const contentId = computed(() => `${props.turn.identity}:reasoning-content`);
+const hasProcess = computed(() => Boolean(props.turn.plan || ((answerStarted.value || completedAnswerId.value) && (reasoningSummary.value || providerContent.value.length))) || nodes.value.some(isProcess));
 const reasoningHeader = useActivitySummary(computed(() => ({
   heading: reasoningSummary.value?.heading,
   key: reasoningSummary.value?.key ?? "empty",
@@ -94,14 +96,15 @@ const processControls = computed(() => [
   ...nodes.value.filter(isProcess).map(node => `${processId}-${encodeURIComponent(node.identity)}`),
   ...(plan.value ? [`${processId}-plan`] : []),
   ...(reasoningSummary.value ? [`${processId}-reasoning`] : []),
+  ...(providerContent.value.length ? [`${processId}-provider-content`] : []),
 ].join(" "));
 const entries = computed(() => {
-  const list: (ConversationTurnReadingNode | {kind: "timing" | "plan" | "reasoning-summary"; identity: string})[] = [...groupConversationTurnOutput(props.turn, nodes.value)];
+  const list: (ConversationTurnReadingNode | {kind: "timing" | "plan" | "reasoning-summary" | "provider-content"; identity: string})[] = [...groupConversationTurnOutput(props.turn, nodes.value)];
   const first = list.findIndex(node => node.kind !== "message" || node.item.presentation !== "user_message");
   const index = first < 0 ? list.length : first;
   list.splice(index, 0, {kind: "timing", identity: `${props.turn.identity}:timing`});
   if (plan.value) list.splice(index + 1, 0, {kind: "plan", identity: `${props.turn.identity}:plan`});
-  if (reasoningSummary.value) {
+  if (reasoningSummary.value || providerContent.value.length) {
     // A real public opening leads the process. This is a reading placement only:
     // unknown phases and the source Item order remain unchanged, and a final-only
     // history keeps its existing summary-before-answer layout.
@@ -109,7 +112,9 @@ const entries = computed(() => {
       node.item.contentBlocks.some(block => (block.type === "text" || block.type === "code") && block.text.trim()));
     const opening = list[firstPublic];
     const afterOpening = opening?.kind === "message" && (opening.item.presentation === "commentary" || opening.process);
-    list.splice(afterOpening ? firstPublic + 1 : index + 1, 0, {kind: "reasoning-summary", identity: reasoningSummary.value.identity});
+    const at = afterOpening ? firstPublic + 1 : index + 1;
+    if (providerContent.value.length) list.splice(at, 0, {kind: "provider-content", identity: contentId.value});
+    if (reasoningSummary.value) list.splice(at, 0, {kind: "reasoning-summary", identity: reasoningSummary.value.identity});
   }
   return list;
 });
@@ -254,7 +259,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
       </span>
     </header>
 
-    <ol v-if="nodes.length || timingObserved || plan || preloading" class="chat-turn-group__items" aria-label="本轮对话内容">
+    <ol v-if="nodes.length || timingObserved || plan || preloading || reasoningSummary || providerContent.length" class="chat-turn-group__items" aria-label="本轮对话内容">
       <template v-for="node in entries" :key="node.identity">
         <li v-if="node.kind === 'timing' && skillToolNotice" class="chat-turn-group__skill-tools">
           <span role="status" aria-label="技能使用条件">{{ skillToolNotice }}</span>
@@ -270,6 +275,11 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
           <ChatDeepThinking :item="reasoningSummary.items[0]!" :items="reasoningSummary.items" :disclosure-identity="reasoningSummary.identity"
             label="思考摘要" :heading="reasoningHeader.heading" :expanded="reasoningExpanded" :visible="summaryVisible" :live="nativeLiveProgress"
             :thinking="reasoningHeader.state === 'thinking'" :state-message="reasoningSummary.stateMessage" @disclosure-change="toggleReasoning" />
+        </li>
+        <li v-else-if="node.kind === 'provider-content' && providerContent.length" v-show="summaryVisible" :id="`${processId}-provider-content`" class="chat-turn-group__reasoning-summary">
+          <ChatDeepThinking :item="providerContent[0]!" :items="providerContent" :disclosure-identity="contentId" label="思考原文"
+            :expanded="choices.get(contentId, false)" :visible="summaryVisible" :live="nativeLiveProgress"
+            :state-message="null" @disclosure-change="toggleReasoning" />
         </li>
         <li v-else-if="node.kind === 'plan' && plan" v-show="processExpanded" :id="`${processId}-plan`" @focusin="preserveProcess" @pointerdown="preserveProcess">
           <ChatTurnPlan :plan="plan" :ended="['completed', 'failed', 'interrupted'].includes(turn.domainStatus)" />
@@ -309,7 +319,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
     <p v-if="turnStateMessage(turn)" class="chat-turn-group__turn-state" role="note">
       {{ turnStateMessage(turn) }}
     </p>
-    <ChatTurnCredits v-if="demoFastLocalProfileEnabled && !completedAnswerId && ['failed','interrupted','completed'].includes(turn.domainStatus ?? '')" :turn-id="turn.turnId" />
+    <ChatTurnCredits v-if="dailyProductEnabled && (!completedAnswerId || slots['structured-answer']) && ['failed','interrupted','completed'].includes(turn.domainStatus ?? '')" :turn-id="turn.turnId" />
     <ChatTraceNotices v-if="!stopped && turn.traceNotices" :notices="turn.traceNotices" />
     <ul v-if="!stopped && turn.notices.length" class="chat-turn-group__notices" aria-label="本轮通知">
       <li v-for="notice in turn.notices" :key="notice.identity" class="chat-turn-group__notice"><div role="note">{{ noticeMessage(notice) }}</div></li>

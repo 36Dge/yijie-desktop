@@ -231,6 +231,10 @@ fn freeze_grant_mode(
         if changed != 1 {
             return Err(Error::GrantMissing);
         }
+        if mode == PermissionMode::Full {
+            crate::chat::runtime_permissions::record_machine_consent(db,&scope.owner_user_id,&scope.tenant_id,grant_id)
+                .map_err(|_| Error::StorageUnavailable)?;
+        }
     } else if chat.is_some() && mode != PermissionMode::Ask {
         return Err(Error::PermissionDenied);
     }
@@ -285,7 +289,13 @@ pub(super) fn grant(
     let (pid, rev, auth, digest, source, wid, max, occupied, expires) =
         raw.ok_or(Error::NotFound)?;
     let p = plan(db, scope, &pid)?;
-    let state = if p.state == PlanState::Deleted
+    let needs_new_consent = if crate::native_auth::personal::requested() && supports_grant_modes(db)? {
+        let full: bool = db.query_row("SELECT permission_mode='full' FROM chat_scheduled_grants WHERE grant_id=?1",
+            [grant_id], |row| row.get(0)).map_err(|_| Error::StorageUnavailable)?;
+        full && !crate::chat::runtime_permissions::machine_consent(db,&scope.owner_user_id,&scope.tenant_id,grant_id)
+            .map_err(|_| Error::StorageUnavailable)?
+    } else { false };
+    let state = if needs_new_consent || p.state == PlanState::Deleted
         || p.revision != rev
         || (!single::is_single(db, scope, grant_id)?
             && p.authorization_ref.as_deref() != Some(grant_id))

@@ -41,6 +41,26 @@ def desktop_identity():
         if matches: return matches[0],file,{"com.apple.application-identifier":group,"com.apple.developer.team-identifier":teams[0],"keychain-access-groups":[group]}
     raise SigningRequired("账号客户端需要有效 Apple Development 身份和覆盖 "+DESKTOP+" 的开发描述文件。短信配置可独立使用 --configure。")
 
+def sign_new_host(candidate):
+    cert, _, _ = desktop_identity()
+    identifier = "ai.yijie.local.desktop-host"
+    subprocess.run(["codesign", "--force", "--sign", cert, "--identifier", identifier,
+                    "--timestamp=none", str(candidate)], check=True, capture_output=True)
+    requirement = f'=identifier "{identifier}" and anchor apple generic and certificate leaf = H"{cert}"'
+    return requirement, verified_host_hash(candidate, requirement)
+
+
+def verified_host_hash(host, requirement):
+    subprocess.run(["codesign", "--verify", "--strict", "-R", requirement, str(host)],
+                   check=True, capture_output=True)
+    info = subprocess.run(["codesign", "--display", "--verbose=4", str(host)],
+                          check=True, capture_output=True, text=True).stderr
+    digest = re.search(r"^CandidateCDHashFull sha256=([a-f0-9]{64})$", info, re.M)
+    if not digest:
+        raise SigningRequired("无法核对媒体 Host 的完整代码签名摘要。")
+    return digest[1]
+
+
 def sign_desktop(source,outbase):
     cert,profile,rights=desktop_identity()
     info=plistlib.loads((source/"Contents/Info.plist").read_bytes())

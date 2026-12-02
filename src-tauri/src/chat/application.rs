@@ -2371,7 +2371,7 @@ impl ConversationApplication {
                         .database
                         .permission_state(Some(dispatch.session_id))
                         .await?
-                        .mode;
+                        .authorized_mode();
                     self.database
                         .begin_conversation_dispatch(
                             dispatch.operation_id,
@@ -2450,7 +2450,7 @@ impl ConversationApplication {
                     self.lifecycle.validate(epoch)?;
                     host.start_draft_turn(
                         dispatch.agent_session_id,
-                        operation,
+                        host_operation,
                         &dispatch.content_blocks,
                     )
                     .await

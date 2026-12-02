@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { personalLoginEnabled } from "../../authorization/personal-profile";
 import YjTooltip from "../../components/yijie/YjTooltip.vue";
 import { documentPreviewClient } from "../../api/chat-document-preview-client";
 import { messageFileLocationKey, messageFileActionKey, type LocateMessageFile } from "../../composables/useChatMessageLink";
@@ -9,7 +8,7 @@ import { useChatTurnModels } from "../../composables/useChatTurnModels";
 import { nativeCompletedAt } from "../../domain/chat-answer-actions";
 import { completedTurnAnswer } from "../../domain/conversation-process";
 import { traceIsLive } from "../../domain/conversation-activity-presentation";
-import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
+import { dailyProductEnabled } from "../../authorization/local-profile";
 import ChatTurnCredits from "../../components/chat/ChatTurnCredits.vue";
 import { formatCredits } from "../../api/turn-credits";
 import { InsufficientPersonalCredits, PersonalSendAlreadyProcessed } from "../../api/personal-sends";
@@ -620,7 +619,7 @@ const stableError = computed(() => errorNotice(
   ),
 ));
 const isStreaming = computed(() => chatStore.phase === "streaming");
-const runtimePermissionsEnabled = import.meta.env.VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED === "true" && import.meta.env.VITE_YIJIE_ENV === "local" && (personalLoginEnabled || import.meta.env.VITE_YIJIE_LOCAL_PROFILE === "demo_fast");
+const runtimePermissionsEnabled = import.meta.env.VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED === "true" && dailyProductEnabled;
 const permissions = useRuntimePermissions(
   () => runtimePermissionsEnabled && !isDraftMode.value && normalPurposeReady.value ? chatStore.context?.contextId ?? null : null,
   () => chatStore.selectedSessionId,
@@ -1599,7 +1598,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
           <ChatModelControl :catalog="models.catalog.value" :profile="models.profile.value" :disabled="modelBlocked || models.selectionLocked.value" :disabled-reason="models.selectionLocked.value ? models.error.value : modelDisabledReason" :loading="models.loading.value" :saving="models.saving.value" @select="models.select" />
         </template>
         <template v-if="!isDraftMode && runtimePermissionsEnabled" #permission-control>
-          <ChatPermissionControl :personal="personalLoginEnabled" ref="newChatPermissionControl" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
+          <ChatPermissionControl ref="newChatPermissionControl" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
         </template>
       </ChatComposer>
     </div>
@@ -1686,7 +1685,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
               <ChatAnswerActions v-if="item.kind === 'assistant_message'"
                 :identity="`${chatStore.context?.contextId}:${item.identity}`" :adapter="browserChatClipboardAdapter" :text="itemCopyText(item)"
                 :model-profile-id="turnModels[item.turnId]" :completed-at="nativeCompletedAt(turnTimingFacts[item.turnId])">
-                <template v-if="demoFastLocalProfileEnabled && creditAnswerIds.has(item.identity)" #credits>
+                <template v-if="dailyProductEnabled && creditAnswerIds.has(item.identity)" #credits>
                   <ChatTurnCredits :turn-id="item.turnId" />
                 </template>
               </ChatAnswerActions>
@@ -1887,7 +1886,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
           <ChatModelControl :catalog="models.catalog.value" :profile="models.profile.value" :disabled="modelBlocked || models.selectionLocked.value" :disabled-reason="models.selectionLocked.value ? models.error.value : modelDisabledReason" :loading="models.loading.value" :saving="models.saving.value" @select="models.select" />
         </template>
         <template v-if="!isDraftMode && runtimePermissionsEnabled" #permission-control>
-          <ChatPermissionControl :personal="personalLoginEnabled" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
+          <ChatPermissionControl :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
         </template>
       </ChatComposer>
       <p class="chat-generation-notice">内容由 AI 生成，请注意核实</p>

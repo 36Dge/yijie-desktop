@@ -5,7 +5,7 @@ import type { ChatPermissionState, PermissionMode } from "../../api/runtime-perm
 import type { YjIconName } from "../../icons/registry";
 import YjIcon from "../yijie/YjIcon.vue";
 
-const props = defineProps<{ personal?: boolean; state: ChatPermissionState | null; disabled: boolean; saving: boolean }>();
+const props = defineProps<{ state: ChatPermissionState | null; disabled: boolean; saving: boolean }>();
 const emit = defineEmits<{ select: [mode: PermissionMode, confirmFullAccess: boolean] }>();
 const open = ref(false);
 const confirm = ref(false);
@@ -17,23 +17,19 @@ const confirmationId = useId();
 const triggerElement = ref<HTMLButtonElement | null>(null);
 const menuElement = ref<HTMLElement | null>(null);
 const cancelElement = ref<HTMLButtonElement | null>(null);
-const options = computed<{ mode: PermissionMode; label: string; description: string; icon: YjIconName }[]>(() => [
-  { mode: "ask", label: "请求批准", description: props.personal ? "工作空间只读，受管工具按各自授权使用" : "编辑外部文件和使用互联网时始终询问", icon: "permissionHand" },
-  { mode: "auto", label: "帮我批准", description: props.personal ? "可写入所选工作空间，由自动审批检查操作" : "仅对检测到的风险操作请求批准", icon: "shield" },
-  { mode: "full", label: props.personal ? "工作空间完全访问" : "完全访问", description: props.personal ? "可直接写入所选工作空间，联网操作通过已授权工具进行" : "可不受限制地访问互联网和你电脑上的任何文件", icon: "permissionAlert" },
-]);
-const selected = computed(() => options.value.find((o) => o.mode === props.state?.mode) ?? options.value[0]!);
+const options: { mode: PermissionMode; label: string; description: string; icon: YjIconName }[] = [
+  { mode: "ask", label: "请求批准", description: "可写入工作空间，编辑外部文件和联网时请求批准", icon: "permissionHand" },
+  { mode: "auto", label: "帮我批准", description: "可写入工作空间，由自动审批检查风险操作", icon: "shield" },
+  { mode: "full", label: "完全访问", description: "允许任务访问本机文件和互联网", icon: "permissionAlert" },
+];
+const selected = computed(() => options.find((o) => o.mode === props.state?.mode) ?? options[0]!);
 const blocked = computed(() => props.disabled || props.saving || !props.state || props.state.busy);
 const canApproveFull = computed(() => confirm.value && riskAcknowledged.value && !blocked.value);
-const fullAccessCapabilities = computed<{ title: string; description: string; icon: YjIconName }[]>(() => props.personal ? [
-  { title: "文件操作", description: "允许任务在所选工作空间中创建、修改和删除文件。", icon: "folder" },
-  { title: "命令执行", description: "命令遵循账号的文件访问范围，工作空间内的修改可以直接执行。", icon: "terminal" },
-  { title: "网络与连接器", description: "任务的直接网络访问已关闭。受管联网工具和连接器仍使用独立授权。", icon: "globe" },
-] : [
+const fullAccessCapabilities: { title: string; description: string; icon: YjIconName }[] = [
   { title: "文件操作", description: "读取、创建、修改、上传或删除此计算机上任意位置的文件", icon: "folder" },
   { title: "终端命令", description: "运行命令、安装软件和更改系统设置", icon: "terminal" },
   { title: "访问互联网", description: "访问网站、发送数据并使用已启用的连接器", icon: "globe" },
-]);
+];
 const acknowledgementTheme = {
   sizeMedium: "var(--yj-space-4)",
   borderRadius: "var(--yj-radius-xs)",
@@ -138,11 +134,11 @@ function navigate(event: KeyboardEvent): void {
     <div class="permission-confirm" role="dialog" aria-modal="true" :aria-labelledby="`${confirmationId}-title`" :aria-describedby="`${confirmationId}-description`">
       <header class="permission-confirm-header">
         <YjIcon class="permission-confirm-risk" name="permissionAlert" size="lg" :stroke-width="1.75" />
-        <h2 :id="`${confirmationId}-title`">{{ personal ? "允许在所选工作空间内直接操作？" : "确认允许完全访问?" }}</h2>
+        <h2 :id="`${confirmationId}-title`">确认允许完全访问?</h2>
         <button class="permission-confirm-close" type="button" aria-label="关闭完全访问确认" @click="confirm = false"><YjIcon name="dismiss" size="sm" /></button>
       </header>
       <div class="permission-confirm-body">
-        <p :id="`${confirmationId}-description`" class="permission-confirm-description">{{ personal ? "在本次对话的所选工作空间内，任务可以直接执行文件操作，请核对授权范围。" : "开启完全访问后，所有任务将减少确认步骤并直接操作您的电脑，请谨慎操作。包括以下内容：" }}</p>
+        <p :id="`${confirmationId}-description`" class="permission-confirm-description">开启完全访问后，任务可以直接操作你的电脑，请确认以下权限。</p>
         <ul class="permission-confirm-capabilities" aria-label="完全访问权限说明">
           <li v-for="capability in fullAccessCapabilities" :key="capability.title">
             <YjIcon :name="capability.icon" size="sm" :stroke-width="1.5" />
@@ -152,7 +148,7 @@ function navigate(event: KeyboardEvent): void {
         <NCheckbox v-model:checked="riskAcknowledged" class="permission-confirm-acknowledgement" :disabled="blocked" :theme-overrides="acknowledgementTheme">我已了解风险，并对自己的数据安全负责</NCheckbox>
         <div class="permission-confirm-actions">
           <button ref="cancelElement" class="permission-confirm-cancel" type="button" @click="confirm = false">取消</button>
-          <button class="permission-confirm-primary" type="button" :disabled="!canApproveFull" @click="approveFull">{{ personal ? "允许工作空间访问" : "允许完全访问" }}</button>
+          <button class="permission-confirm-primary" type="button" :disabled="!canApproveFull" @click="approveFull">允许完全访问</button>
         </div>
       </div>
     </div>

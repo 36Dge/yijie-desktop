@@ -17,7 +17,8 @@ import sys
 import uuid
 import tempfile
 import time
-from personal_signing import SigningRequired, desktop_identity, sign_desktop
+from daily_product import media_environment
+from personal_signing import SigningRequired, desktop_identity, sign_desktop, sign_new_host, verified_host_hash
 
 ROOT=Path(__file__).resolve().parents[1]
 API=ROOT.parent/"yijie-api"
@@ -57,6 +58,12 @@ def expert_resources():
 
 def app_env(build=BUILD):
     e=infra.env()
+    e.update(media_environment(ROOT))
+    e["YIJIE_PLATFORM_PRIVATE_ROOTS"] = json.dumps([str(path) for path in (
+        Path.home()/"Library/Application Support/com.yijie.ai",
+        ROOT/".local/demo-fast", HOST/".local/secrets",
+        ROOT.parent/"yijie-infra/environments/local/generated",
+    )])
     if build == CANDIDATE:
         e["VITE_YIJIE_ACCOUNT_CANDIDATE"] = "true"
     e.update(VITE_YIJIE_ENV="local",VITE_YIJIE_LOGIN_PROFILE="phone_sms",VITE_YIJIE_CHAT_LOCAL_UI_ENABLED="true",
@@ -72,7 +79,7 @@ def app_env(build=BUILD):
     e.update(VITE_YIJIE_CHAT_MODELS_ENABLED="true",VITE_YIJIE_KIMI_K31_PRO_CANDIDATE="true",
              YIJIE_CHAT_MODELS_ENABLED="true",YIJIE_KIMI_K31_PRO_CANDIDATE="true",
              YIJIE_FEAT169_NATIVE_TOOLS="true",YIJIE_FEAT169_INTERACTION_TOOLS="true",YIJIE_FEAT170_TOOL_SEARCH="true",
-             VITE_YIJIE_INTERACTION_TOOLS="true",VITE_YIJIE_NATIVE_SKILL_INPUT_ENABLED="true",YIJIE_ARTIFACT_MEDIA_ENABLED="true",
+             VITE_YIJIE_INTERACTION_TOOLS="true",VITE_YIJIE_NATIVE_SKILL_INPUT_ENABLED="true",
              YIJIE_RUNTIME_PERMISSIONS_ENABLED="true",VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED="true")
     if resources:=expert_resources():
         e.update(VITE_YIJIE_EXPERTS_ENABLED="true",YIJIE_PERSONAL_EXPERTS_ENABLED="true",
@@ -104,29 +111,46 @@ def build_host(build=BUILD):
     with tempfile.TemporaryDirectory(dir=parent) as temp:
         candidate=Path(temp)/"desktop-host"
         subprocess.run(["go","build","-trimpath","-buildvcs=false","-o",candidate,"./cmd/desktop-host"],cwd=HOST,check=True)
-        with candidate.open("rb") as stream: digest=hashlib.file_digest(stream,"sha256").hexdigest()
+        requirement, code_hash = sign_new_host(candidate)
         media=ROOT/".local/development/bin/yijie-artifact-mcp"
         recorded=json.loads((ROOT/".local/development/startup-build.json").read_text())["artifacts"]["media"]
         if media.resolve()!=media or not media.is_file():raise infra.LocalError("日常文件工具制品缺失。")
         with media.open("rb") as f:
             if hashlib.file_digest(f,"sha256").hexdigest()!=recorded:raise infra.LocalError("文件工具与已核验日常制品不同。")
-        dest=parent/hashlib.sha256((digest+recorded).encode()).hexdigest()/"desktop-host"
+        dest=parent/hashlib.sha256((code_hash+requirement+recorded).encode()).hexdigest()/"desktop-host"
         dest.parent.mkdir(mode=0o700,exist_ok=True)
         try: os.link(candidate,dest)
         except FileExistsError:
             if dest.resolve(strict=True)!=dest or not dest.is_file():raise infra.LocalError("账号 Host 制品路径异常。")
-            with dest.open("rb") as stream:
-                if hashlib.file_digest(stream,"sha256").hexdigest()!=digest:raise infra.LocalError("账号 Host 制品版本不符。")
-        target=dest.with_name("yijie-artifact-mcp")
-        if not target.exists():
-            copy=Path(temp)/"yijie-artifact-mcp"
-            shutil.copy2(media,copy)
-            try:os.link(copy,target)
-            except FileExistsError:pass
-        if target.resolve()!=target or not target.is_file():raise infra.LocalError("文件工具路径异常。")
-        with target.open("rb") as f:
-            if hashlib.file_digest(f,"sha256").hexdigest()!=recorded:raise infra.LocalError("本机文件工具摘要不符。")
+            if verified_host_hash(dest, requirement) != code_hash:
+                raise infra.LocalError("账号 Host 制品版本不符。")
+        install_media_adapter(media, dest.parent, Path(temp), recorded)
         return dest
+
+def install_media_adapter(source, dest, staging, digest):
+    checksum = source.with_suffix(".sha256")
+    expected = (digest + "\n").encode("ascii")
+    if checksum.resolve() != checksum or checksum.read_bytes() != expected:
+        raise infra.LocalError("日常媒体工具的发布校验文件不匹配。")
+    for path in (source, checksum):
+        target = dest / path.name
+        if not target.exists():
+            copy = staging / path.name
+            shutil.copy2(path, copy)
+            try:
+                os.link(copy, target)
+            except FileExistsError:
+                pass
+        if target.resolve() != target or not target.is_file():
+            raise infra.LocalError("账号媒体工具安装路径异常。")
+        if path == checksum:
+            valid = target.read_bytes() == expected
+        else:
+            with target.open("rb") as data:
+                valid = hashlib.file_digest(data, "sha256").hexdigest() == digest
+        if not valid:
+            raise infra.LocalError("账号媒体工具与日常发布清单不符。")
+
 
 def personal_web_service(runtime):
     root=infra.STATE/"web"
@@ -295,14 +319,13 @@ def main():
     parser.add_argument("--verify-transfer",type=uuid.UUID,help="Display the separately funded isolated ledger preview in this actual signed-in workspace")
     args=parser.add_mutually_exclusive_group()
     args.add_argument("--qualify-ledger",nargs=2,type=uuid.UUID,metavar=("RECEIVER_LOGIN","OPERATOR_PROOF"),help="Observe an isolated source-ledger transfer through the signed account client")
-    args.add_argument("--renew-sms-budget", metavar="YYYY-MM", help="Allocate the configured cap for the named UTC month")
-    for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","trust","status","stop","qualify"]:
+    for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","check-media-credential","authorize-media-credential","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
     os.umask(0o077)
     if opts.verify_transfer and (opts.qualify or opts.qualify_ledger or opts.verification_sms_limit not in (0,1)):
         parser.error("--verify-transfer requires the normal account client and an explicit verification SMS budget")
-    if opts.verification_sms_limit is not None and any((opts.prepare, opts.configure, opts.renew_sms_budget, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status)):
+    if opts.verification_sms_limit is not None and any((opts.prepare, opts.configure, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status, opts.check_media_credential, opts.authorize_media_credential)):
         parser.error("--verification-sms-limit requires an account client launch")
     if opts.qualify_ledger:
         opts.qualify=True
@@ -315,6 +338,12 @@ def main():
         if not (opts.prepare or opts.configure):
             raise infra.LocalError("账号服务尚未配置，请联系维护人员准备短信登录环境。")
         infra.prepare()
+    if opts.check_media_credential or opts.authorize_media_credential:
+        with build_lock(CANDIDATE):
+            host=build_host(CANDIDATE)
+        env=dict(infra.env(), **media_environment(ROOT), YIJIE_AGENT_HOST_HOME=str(infra.STATE))
+        flag="--authorize-media-credential" if opts.authorize_media_credential else "--check-media-credential"
+        return subprocess.run([host,flag],env=env).returncode
     if opts.build_only:
         with build_lock(CANDIDATE):
             build_host(CANDIDATE)
@@ -353,7 +382,7 @@ def run_locked(opts):
             result=subprocess.run([adapter,"authorize"],env=infra.env())
             if result.returncode:sys.exit(result.returncode)
         sys.exit(sms_status(adapter).returncode)
-    if not (opts.prepare or opts.build_only or opts.configure or opts.renew_sms_budget):
+    if not (opts.prepare or opts.build_only or opts.configure):
         desktop_identity()
     infra.prepare()
     if opts.prepare:
@@ -365,8 +394,6 @@ def run_locked(opts):
         infra.db(api)
     if opts.configure:
         configure(adapter,action="configure-open");return
-    if opts.renew_sms_budget:
-        subprocess.run([adapter,"renew-budget",opts.renew_sms_budget],env=infra.env(),check=True);return
     browser_trust()
     infra.idp()
     status=sms_status(adapter)

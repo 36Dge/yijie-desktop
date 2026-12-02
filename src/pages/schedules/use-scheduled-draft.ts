@@ -1,3 +1,6 @@
+import { checkPersonalCreditRefusal, InsufficientPersonalCredits } from "../../api/personal-sends";
+import { formatCredits } from "../../api/turn-credits";
+import { workspaceMemoryScope } from "../../authorization/personal-workspace";
 import { executionProfile } from "../../api/chat-model-client";
 import { chatModelsEnabled, type ModelIntent } from "../../api/chat-model-client";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
@@ -125,6 +128,18 @@ export function useScheduledDraft(
       return result;
     } catch (e) {
       if (pending.value !== action) return null;
+      if (action.kind === "submit" && code(e) === "permission_denied" && context.value) {
+        try {
+          await checkPersonalCreditRefusal(workspaceMemoryScope(), context.value, action.id);
+        } catch (refusal) {
+          if (pending.value !== action) return null;
+          if (refusal instanceof InsufficientPersonalCredits) {
+            pending.value = null;
+            notice.value = `当前余额为 ${formatCredits(refusal.balance)} 积分，草稿尚未发送。`;
+            return null;
+          }
+        }
+      }
       error.value = code(e);
       if (!["operation_unknown", "context_invalid"].includes(error.value)) pending.value = null;
       return null;

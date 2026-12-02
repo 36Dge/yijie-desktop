@@ -1,12 +1,11 @@
 import { createChatMarkdownParser } from "./chat-markdown";
 import type { ConversationTimelineItemViewModel as Item, ConversationTimelineTurnViewModel as Turn } from "./conversation-timeline";
 
-/** A reading view of already allowed native summary blocks, never raw content.
- * Keep original Item/block identities; this is not a synthetic Runtime Item. */
-export function reasoningSummaryItems(turn: Turn): readonly Item[] {
+/** Only read text explicitly projected by the Host for the current conversation. */
+export function projectedReasoningItems(turn: Turn, source: "summary" | "content"): readonly Item[] {
   return turn.items.flatMap(item => {
     if (item.presentation !== "reasoning" || item.availability === "unavailable" || item.reasoning?.reasonCode) return [];
-    const contentBlocks = item.contentBlocks.filter(block => block.type === "text" && block.reasoningSource === "summary" && block.text.trim());
+    const contentBlocks = item.contentBlocks.filter(block => block.type === "text" && block.reasoningSource === source && block.text.trim());
     return contentBlocks.length ? [{...item, contentBlocks}] : [];
   });
 }
@@ -41,7 +40,7 @@ export function reasoningSummaryIsCurrent(turn: Turn): boolean {
 }
 
 export function conversationReasoningSummary(turn: Turn, live: boolean) {
-  const items = reasoningSummaryItems(turn);
+  const items = projectedReasoningItems(turn, "summary");
   const latest = items[items.length - 1];
   if (!latest) return null;
   const active = live && reasoningSummaryIsCurrent(turn);

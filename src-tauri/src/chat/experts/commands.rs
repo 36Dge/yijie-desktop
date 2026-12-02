@@ -184,7 +184,7 @@ fn plan_binding(
         expected_binding_revision:request.expected_binding_revision,binding_revision:request.expected_binding_revision.checked_add(1).ok_or(Error::CapacityExceeded)?,
         expert:resolved.map(|value|value.reference.clone()),
         intent:serde_json::from_value(serde_json::json!({"profileId":model.profile_id.ok_or(Error::ModelUnavailable)?,"expectedRevision":model.revision})).map_err(|_|Error::ModelUnavailable)?,
-        permission_mode:serde_json::from_value(serde_json::json!(permissions.mode.as_str())).map_err(|_|Error::PermissionModeUnavailable)?,market_snapshot,
+        permission_mode:serde_json::from_value(serde_json::json!(permissions.authorized_mode().as_str())).map_err(|_|Error::PermissionModeUnavailable)?,market_snapshot,
     };
     payload.validate().map_err(|_| Error::InvalidRequest)?;
     let digest = binding_digest(repo, &access.scope, request)?;
@@ -544,7 +544,7 @@ fn guard_recovery(
     if serde_json::to_value(original.permission_mode)
         .map_err(db_error)?
         .as_str()
-        != Some(permissions.mode.as_str())
+        != Some(permissions.authorized_mode().as_str())
     {
         return Err(Error::PermissionModeUnavailable);
     }

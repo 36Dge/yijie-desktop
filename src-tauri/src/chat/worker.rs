@@ -331,10 +331,8 @@ impl DatabaseWorker {
                 r.manual_runtime.enabled = true;
                 r.manual_runtime.lifecycle = Some(lifecycle.clone());
                 r.schedule_trigger_lifecycle = Some(lifecycle.clone());
-                if !crate::native_auth::personal::requested() {
-                    r.schedule_draft_dispatch_authority = Some(authority);
-                    r.draft_runtime.lifecycle = Some(lifecycle);
-                }
+                r.schedule_draft_dispatch_authority = Some(authority);
+                r.draft_runtime.lifecycle = Some(lifecycle);
                 Ok(())
             })
             .await?;

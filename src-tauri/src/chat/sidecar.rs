@@ -286,7 +286,8 @@ impl SidecarConfig {
         skill_roots: Option<&SkillRoots>,
     ) -> Vec<(&'static str, String)> {
         let test_enabled = self.test_profile.is_some();
-        let native_reasoning = demo_fast
+        let daily_chat = demo_fast || crate::native_auth::personal::requested();
+        let native_reasoning = daily_chat
             && self.minimax_provider_enabled
             && super::runtime_permissions::enabled()
             && !test_enabled
@@ -318,18 +319,13 @@ impl SidecarConfig {
         ];
         if demo_fast {
             values.push(("YIJIE_LOCAL_PROFILE", "demo_fast".to_owned()));
+        }
+        if daily_chat && self.minimax_provider_enabled {
             values.extend(permission_child_environment(
                 super::runtime_permissions::enabled(),
-                std::env::var("YIJIE_PERMISSION_VERIFICATION_BASE_URL")
-                    .ok()
-                    .as_deref(),
-                std::env::var("YIJIE_PERMISSION_VERIFICATION_POLICY_FILE")
-                    .ok()
-                    .as_deref(),
+                demo_fast.then(|| std::env::var("YIJIE_PERMISSION_VERIFICATION_BASE_URL").ok()).flatten().as_deref(),
+                demo_fast.then(|| std::env::var("YIJIE_PERMISSION_VERIFICATION_POLICY_FILE").ok()).flatten().as_deref(),
             ));
-        }
-        if !demo_fast && crate::native_auth::personal::requested() && self.minimax_provider_enabled {
-            values.extend(permission_child_environment(super::runtime_permissions::enabled(),None,None));
         }
         if self.feat134_streaming_enabled {
             values.push((FEAT134_STREAMING_ENV, "true".to_owned()));
@@ -1037,6 +1033,11 @@ impl SidecarSupervisor {
         // release under that workspace's private Host and Runtime directories.
         let managed_tools = self.demo_fast || (crate::native_auth::personal::requested()
             && crate::native_auth::personal::host_instance().is_some());
+        if managed_tools && !self.market_management_only() {
+            if let Some(account) = std::env::var_os("YIJIE_ARK_KEYCHAIN_ACCOUNT") {
+                command.env("YIJIE_ARK_KEYCHAIN_ACCOUNT", account);
+            }
+        }
         if read_exact_boolean_environment("YIJIE_FEAT169_NATIVE_TOOLS")? {
             if !managed_tools || self.market_management_only() {
                 return Err(ChatError::InvalidConfiguration);
@@ -1150,6 +1151,9 @@ impl SidecarSupervisor {
         if crate::native_auth::personal::requested() {
             let id = crate::native_auth::personal::host_instance()
                 .ok_or(ChatError::InvalidConfiguration)?;
+            if let Some(roots) = std::env::var_os("YIJIE_PLATFORM_PRIVATE_ROOTS") {
+                command.env("YIJIE_PLATFORM_PRIVATE_ROOTS", roots);
+            }
             command
                 .env("YIJIE_LOGIN_PROFILE", "phone_sms")
                 .env("YIJIE_PERSONAL_HOST_INSTANCE", id.to_string())

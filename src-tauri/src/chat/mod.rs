@@ -201,6 +201,12 @@ fn artifacts_v3_transfer_enabled(value: Option<&str>) -> bool {
     value == Some("true")
 }
 
+// Built-in media is a producer/receiver pair. Legacy artifact-only clients
+// can still opt into transfer independently.
+fn artifact_delivery_enabled() -> bool {
+    artifact_media::enabled() || artifacts_v3_transfer_enabled(std::env::var(ARTIFACTS_V3_FLAG).ok().as_deref())
+}
+
 #[derive(Clone)]
 struct LocalChatConfig {
     schedule_selection: schedules::candidate::Selection,
@@ -1352,8 +1358,7 @@ impl ChatRuntime {
                 public_tasks,
             ));
         }
-        let configured = std::env::var(ARTIFACTS_V3_FLAG).ok();
-        if artifacts_v3_transfer_enabled(configured.as_deref()) {
+        if artifact_delivery_enabled() {
             Ok(ConversationApplication::new_with_artifacts_v3(
                 database,
                 host,
@@ -1384,8 +1389,7 @@ impl ChatRuntime {
     pub async fn local_artifact_transfer_service(
         &self,
     ) -> Result<ArtifactTransferService, ChatError> {
-        let configured = std::env::var(ARTIFACTS_V3_FLAG).ok();
-        if !artifacts_v3_transfer_enabled(configured.as_deref()) {
+        if !artifact_delivery_enabled() {
             return Err(ChatError::Disabled);
         }
         Ok(ArtifactTransferService::new(

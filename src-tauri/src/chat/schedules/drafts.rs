@@ -171,21 +171,37 @@ impl ChatRepository {
         let scope = self.scope.clone();
         let deadline = self.schedule_ui_deadline;
         let resource = workspace::resource_id(&scope, request, Some("scheduled-draft-v1"));
-        let directory = if input.conversation_id.is_none() {
-            Some(
-                workspace::managed_path(
-                    self.database_path.parent().ok_or(E::StorageUnavailable)?,
-                    &scope,
-                    &resource,
-                    true,
-                )
-                .map_err(chat)?,
-            )
+        let conversation_id = input.conversation_id.as_deref().map(Uuid::parse_str)
+            .transpose().map_err(|_| E::InvalidInput)?;
+        if let Some(id) = &input.conversation_id {
+            guard_conversation(&self.connection, &scope, id, true).map_err(chat)?;
+        }
+        let model = match (&input.model_intent, crate::chat::models::enabled()) {
+            (Some(model), true) => {
+                let intent = crate::chat::models::ModelIntent {
+                    profile_id: serde_json::from_value(
+                        serde_json::to_value(model.profile_id).map_err(|_| E::InvalidInput)?,
+                    ).map_err(|_| E::InvalidInput)?,
+                    expected_revision: model.expected_revision,
+                };
+                crate::chat::models::validate_conversation_model(&self.connection, conversation_id, &intent)
+                    .map_err(chat)?;
+                Some(intent)
+            }
+            (None, false) => None,
+            (Some(_), false) => return Err(P::DraftUnavailable.into()),
+            (None, true) => return Err(E::InvalidInput.into()),
+        };
+        let directory = if conversation_id.is_none() {
+            Some(workspace::managed_path(self.database_path.parent().ok_or(E::StorageUnavailable)?,
+                &scope, &resource, true).map_err(chat)?)
         } else {
             None
         };
-        let tx = sql(self.connection.transaction())?;
         let blocks = [DraftContentBlock::Text(input.text.clone())];
+        let admission = self.admit_draft_turn(request_uuid, conversation_id, &blocks, &digest)?;
+        let send_id = admission.as_ref().map(|a| a.send_id);
+        let tx = sql(self.connection.transaction())?;
         let context = ConversationEnqueueContext {
             scope: &scope,
             now: n,
@@ -200,10 +216,10 @@ impl ChatRepository {
                 context,
                 Uuid::parse_str(&id).map_err(|_| E::InvalidInput)?,
                 &blocks,
-                request_uuid,
+                send_id.unwrap_or(request_uuid),
             )
             .map_err(chat)?;
-            (id, turn.to_string(), request.to_owned(), None)
+            (id, turn.to_string(), send_id.unwrap_or(request_uuid).to_string(), None)
         } else {
             let directory = directory.ok_or(E::StorageUnavailable)?;
             if crate::chat::database::validate_project_path(&directory).map_err(chat)? != directory
@@ -215,13 +231,14 @@ impl ChatRepository {
                 Sha256::digest(directory.as_os_str().as_encoded_bytes())
             );
             sql(tx.execute("INSERT OR IGNORE INTO chat_projects(id,owner_user_id,tenant_id,safe_name,canonical_hash,bookmark_ref,last_used_at,workspace_source,managed_resource_id) VALUES(?1,?2,?3,'计划草案受管目录',?4,NULL,?5,'managed_schedule',?1)",params![resource,scope.owner_user_id,scope.tenant_id,path_hash,n]))?;
-            let p = ChatRepository::create_session_and_enqueue_in_transaction(
+            let p = ChatRepository::create_with_turn_operation(
                 &tx,
                 context,
                 Uuid::parse_str(&resource).map_err(|_| E::InvalidInput)?,
                 &blocks,
                 request_uuid,
                 revision as u64,
+                send_id,
             )
             .map_err(chat)?;
             sql(tx.execute(
@@ -240,17 +257,7 @@ impl ChatRepository {
                 Some(request.to_owned()),
             )
         };
-        if let Some(model) = &input.model_intent {
-            if !crate::chat::models::enabled() {
-                return Err(P::DraftUnavailable.into());
-            }
-            let intent = crate::chat::models::ModelIntent {
-                profile_id: serde_json::from_value(
-                    serde_json::to_value(model.profile_id).map_err(|_| E::InvalidInput)?,
-                )
-                .map_err(|_| E::InvalidInput)?,
-                expected_revision: model.expected_revision,
-            };
+        if let Some(intent) = &model {
             crate::chat::models::freeze_conversation(
                 &tx,
                 Uuid::parse_str(&conversation).map_err(|_| E::InvalidInput)?,
@@ -260,11 +267,19 @@ impl ChatRepository {
                     .map(|id| Uuid::parse_str(id))
                     .transpose()
                     .map_err(|_| E::InvalidInput)?,
-                &intent,
+                intent,
             )
             .map_err(chat)?;
-        } else if crate::chat::models::enabled() {
-            return Err(E::InvalidInput.into());
+        }
+        if let Some(admission) = &admission {
+            let binding = crate::chat::personal_sends::PersonalTurnBinding {
+                operation: request_uuid,
+                session: Uuid::parse_str(&conversation).map_err(|_| E::InvalidInput)?,
+                turn: Uuid::parse_str(&turn).map_err(|_| E::InvalidInput)?,
+                turn_operation: admission.send_id,
+                create_operation: create.as_ref().map(|_| request_uuid),
+            };
+            crate::chat::personal_sends::bind_admitted_turn(&tx, binding, admission).map_err(chat)?;
         }
         let source = Uuid::now_v7().to_string();
         sql(tx.execute("INSERT INTO chat_scheduled_draft_sources(source_id,owner_user_id,tenant_id,request_id,request_digest,conversation_id,local_turn_id,operation_id,create_operation_id,format_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1)",params![source,scope.owner_user_id,scope.tenant_id,request,digest,conversation,turn,operation,create]))?;
@@ -273,6 +288,33 @@ impl ChatRepository {
         sql(tx.commit())?;
         Ok(reply)
     }
+    // Only the billing boundary needs to know the identity. The approved send
+    // becomes the native operation ID, including on a follow-up or a cold replay.
+    fn admit_draft_turn(
+        &mut self, request: Uuid, session: Option<Uuid>, blocks: &[DraftContentBlock], digest: &str,
+    ) -> Result<Option<crate::native_auth::personal::Admission>, Error> {
+        use crate::native_auth::{personal, NativeAuthError};
+        if !personal::requested() { return Ok(None); }
+        let auth = self.schedule_draft_dispatch_authority.clone().ok_or(E::ScopeDenied)?;
+        let ws = personal::Workspace {
+            user_id: self.scope.owner_uuid().map_err(chat)?,
+            tenant_id: self.scope.tenant_uuid().map_err(chat)?,
+        };
+        let host = personal::host_instance().ok_or(E::ScopeDenied)?;
+        let variant = format!("scheduled-plan-draft-v1/{digest}");
+        let intent = self.prepare_personal_intent(request, session, None, blocks, host, Some(&variant)).map_err(chat)?;
+        match tauri::async_runtime::block_on(intent.admit(&auth, ws, request)) {
+            Ok(admission) if admission.may_start() => Ok(Some(admission)),
+            Err(NativeAuthError::InsufficientCredits { balance, revision }) => {
+                crate::chat::personal_sends::remember_expert_refusal(ws, request, balance, revision);
+                Err(E::PermissionDenied.into())
+            }
+            Err(NativeAuthError::SignedOut | NativeAuthError::InvalidTenant | NativeAuthError::SessionExpired) =>
+                Err(E::ScopeDenied.into()),
+            _ => Err(P::DraftUnavailable.into()),
+        }
+    }
+
     pub(super) fn preview_draft(&self, id: &str, n: i64) -> Result<Value, Error> {
         self.draft_storage(false)?;
         preview(&self.connection, &self.scope, id, n)

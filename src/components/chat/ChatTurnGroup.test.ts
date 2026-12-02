@@ -36,6 +36,22 @@ it("removes the generic waiting row once an artifact is delivered while retainin
   expect(wrapper.props("turn").domainStatus).toBe("in_progress");
 });
 
+it("opens the provider-published text during a turn and after reopening the completed record", async () => {
+  const item = traceItem("provider-reading", "reasoning", {summary: [], content: ["可展示的第一段"]});
+  const live = mount(ChatTurnGroup, {props: {turn: traceTurn([item], true), position: 1}});
+  await live.get('[aria-label="思考原文，展开"]').trigger("click");
+  expect(live.get('[aria-label="思考原文内容"]').text()).toBe("可展示的第一段");
+  await live.setProps({turn: traceTurn([traceItem("provider-reading", "reasoning",
+    {summary: [], content: ["可展示的第一段", "可展示的第二段"]})], true)});
+  expect(live.get('[aria-label="思考原文内容"]').text()).toContain("可展示的第二段");
+  live.unmount();
+  const history = mount(ChatTurnGroup, {props: {turn: traceTurn([item,
+    traceItem("answer", "agentMessage", {phase: "final_answer", text: "已完成。"})]), position: 1}});
+  await history.get(".chat-turn-group__process-toggle").trigger("click");
+  await history.get('[aria-label="思考原文，展开"]').trigger("click");
+  expect(history.get('[aria-label="思考原文内容"]').text()).toBe("可展示的第一段");
+});
+
 const THREAD_ID = "thread-demo";
 const TURN_ID = "turn-demo";
 

@@ -1,3 +1,5 @@
+import { personalLoginEnabled } from "./personal-profile";
+
 const LOCAL_ENVIRONMENT = "local";
 const DEMO_FAST_PROFILE = "demo_fast";
 
@@ -19,3 +21,5 @@ export const demoFastLocalProfileEnabled = isDemoFastLocalProfile(
   import.meta.env.VITE_YIJIE_ENV,
   import.meta.env.VITE_YIJIE_LOCAL_PROFILE,
 );
+
+export const dailyProductEnabled = demoFastLocalProfileEnabled || personalLoginEnabled;

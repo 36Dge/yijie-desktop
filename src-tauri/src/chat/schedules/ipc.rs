@@ -171,7 +171,7 @@ pub(crate) async fn command(
         ) {
             let host = runtime.local_host_bridge().await;
             let available = match &host {
-                Ok(h) if !crate::native_auth::personal::requested() => {
+                Ok(h) => {
                     h.require_draft_capability().await.is_ok()
                 }
                 _ => false,
