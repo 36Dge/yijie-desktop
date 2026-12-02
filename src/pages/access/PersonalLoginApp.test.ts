@@ -63,3 +63,31 @@ it("opens the verified personal workspace when the account has several membershi
     wrapper.unmount();
   }
 });
+
+it("lets a receiver retry the workspace after handover with the existing login", async () => {
+  const workspace = { tenant_id: "2cb364ee-f10a-4c2f-a15f-ceb238b01a3d", user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
+  let pending = true;
+  invoke.mockImplementation(async (action: string) => {
+    if (action === "personal_open_workspace") {
+      if (pending) throw { code: "native_auth_handover_pending" };
+      return workspace;
+    }
+    if (action === "personal_qualification_enabled") return false;
+    return null;
+  });
+  usePermissionStore.mockReturnValue({ ensureInitialized: vi.fn(), isReady: true,
+    selectedTenantId: workspace.tenant_id, hasCapability: () => true });
+  const wrapper = mount(Login);
+  try {
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain("你的资料正在交接");
+    expect(wrapper.findAll("button").some(button => button.text() === "切换账号")).toBe(true);
+    expect(replace).not.toHaveBeenCalled();
+    pending = false;
+    await wrapper.get("button").trigger("click");
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/chat"));
+    expect(invoke.mock.calls.filter(([op]) => op === "personal_login")).toHaveLength(1);
+  } finally {
+    wrapper.unmount();
+  }
+});

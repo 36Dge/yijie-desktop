@@ -872,6 +872,7 @@ fn map_projection_native_error(error: NativeAuthError) -> NativeProjectionError 
         NativeAuthError::Disabled
         | NativeAuthError::InvalidConfiguration
         | NativeAuthError::LoginInProgress
+        | NativeAuthError::HandoverPending
         | NativeAuthError::CallbackRejected
         | NativeAuthError::AuthenticationFailed
         | NativeAuthError::SecureStorageUnavailable

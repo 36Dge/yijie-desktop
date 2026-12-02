@@ -11,6 +11,20 @@ development = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(development)
 
 class DevelopmentClientTest(unittest.TestCase):
+    def test_clean_install_and_migrated_install_start_the_same_account_client(self):
+        import sys
+        with tempfile.TemporaryDirectory() as temp, patch.object(Path,"home",return_value=Path(temp)):
+            marker=Path(temp)/"Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json"
+            for migrated in (False, True):
+                if migrated:
+                    marker.parent.mkdir(parents=True)
+                    marker.write_text("{}")
+                for action in ("start","start-ui"):
+                    with patch.object(sys,"argv",["development-client.py",action]), patch.object(development.subprocess,"run") as run:
+                        run.return_value.returncode=0
+                        self.assertEqual(development.main(),0)
+                        self.assertEqual(run.call_args.args[0][-2:], [str(development.ROOT/"scripts/login-local.py"),"--account-candidate"])
+
     def test_video_is_builtin_with_an_explicit_rollback_selector_only(self):
         root = Path("/workspace/yijie-desktop")
         source = {"PATH": "/usr/bin", "HOME": str(Path.home())}

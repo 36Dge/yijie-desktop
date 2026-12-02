@@ -47,6 +47,20 @@ describe("permission menu interaction", () => {
     expect(wrapper.getComponent(NModal).props("show")).toBe(false);
   });
 
+  it("describes the account workspace and managed network boundary before confirming", async () => {
+    const wrapper = setup();
+    await wrapper.setProps({ personal: true });
+    await openFullAccess(wrapper);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("所选工作空间");
+    expect(dialog.textContent).toContain("直接网络访问已关闭");
+    expect(dialog.textContent).not.toContain("任意位置的文件");
+    expect(allowButton().disabled).toBe(true);
+    await toggleAcknowledgement();
+    allowButton().click(); await flushPromises();
+    expect(wrapper.emitted("select")).toEqual([["full", true]]);
+  });
+
   it.each(["cancel", "close", "escape", "mask"] as const)("clears acknowledgement on %s and requires it again on reopening", async (action) => {
     const wrapper = setup();
     await openFullAccess(wrapper); await toggleAcknowledgement();

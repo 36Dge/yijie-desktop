@@ -215,34 +215,22 @@ def main():
     parser.add_argument("--market-acceptance",metavar="RUN_LABEL",help="Explicit local connector acceptance with isolated Native/Host/Runtime data.")
     parser.add_argument("--real-model",action="store_true",help="Use an explicitly authorized real model only in market acceptance; default uses the fixed local protocol peer.")
     args = parser.parse_args()
-    if (Path.home()/"Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json").exists():
-        if args.action in ("start","start-ui"):
-            return subprocess.run([sys.executable,"-B",str(ROOT/"scripts/login-local.py"),"--account-candidate"],cwd=ROOT).returncode
-        if args.action=="build":
-            return subprocess.run([sys.executable,"-B",str(ROOT/"scripts/login-local.py"),"--account-candidate","--build-only"],cwd=ROOT).returncode
-        if args.action in ("ready","services-start"):
-            return subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/account-workflows.py")],check=False).returncode
-        if args.action=="services-stop":
-            return subprocess.run([sys.executable,"-B",str(ROOT/"scripts/login-local.py"),"--account-candidate","--stop"],cwd=ROOT).returncode
-        if args.action=="check":
-            print("日常入口已绑定本机签名账号客户端。")
-            return 0
-
-    primary.require(not (args.tool_search_meter or args.document_meter or args.media_meter) or args.action == "start-ui", "Acceptance meter requires start-ui.")
+    qualification = any((args.tool_search_meter, args.document_meter, args.media_meter,
+                         args.skill_acceptance, args.market_acceptance, args.real_model))
+    if qualification:
+        if args.action != "start-ui" or (Path.home() / "Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json").exists():
+            parser.error("独立 Demo 验收只用于尚未退役的原安装。")
+        return start(bundle_for_ui=True, tool_search_meter=args.tool_search_meter,
+                     document_meter=args.document_meter, media_meter=args.media_meter,
+                     skill_acceptance=args.skill_acceptance, market_acceptance=args.market_acceptance,
+                     real_model=args.real_model)
     if args.action == "check":
-        check()
-        print("Fixed development data roots verified; no database opened.")
+        print("日常入口使用本机签名账号客户端。")
         return 0
-    if args.action == "ready":
-        workflow_ready()
-        web=ROOT.parent / "yijie-infra/scripts/builtin-web-session.py"
-        subprocess.run([sys.executable,"-B",str(web),"ready"],cwd=web.parent.parent,check=True)
-        print("Existing authenticated workflow and builtin web are ready.")
-        return 0
-    if args.action in ("services-start","services-stop"):
-        workflow_session("ensure" if args.action=="services-start" else "stop")
-        return 0
-    return start(bundle_for_ui=args.action == "start-ui", tool_search_meter=args.tool_search_meter, document_meter=args.document_meter, media_meter=args.media_meter, skill_acceptance=args.skill_acceptance,build_only=args.action=="build",market_acceptance=args.market_acceptance,real_model=args.real_model)
+    if args.action in ("ready", "services-start"):
+        return subprocess.run([sys.executable, "-B", str(ROOT.parent/"yijie-infra/scripts/account-workflows.py")], cwd=ROOT).returncode
+    flags = {"build": ["--build-only"], "services-stop": ["--stop"]}.get(args.action, [])
+    return subprocess.run([sys.executable, "-B", str(ROOT/"scripts/login-local.py"), "--account-candidate", *flags], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":

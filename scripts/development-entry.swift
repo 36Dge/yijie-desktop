@@ -6,12 +6,7 @@ import Foundation
 final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let config = Bundle.main.infoDictionary!
     var root: URL { URL(fileURLWithPath: config["YijieProjectRoot"] as! String) }
-    var nativeURL: URL { root.appendingPathComponent(".local/development/target/debug/bundle/macos/易界 AI.app/Contents/MacOS/yijie-desktop") }
     var native: NSRunningApplication? {
-        let active = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/ai.yijie.feat178/environment/active-account-cutover.json")
-        if !FileManager.default.fileExists(atPath: active.path) {
-            return NSWorkspace.shared.runningApplications.first { $0.executableURL?.standardizedFileURL == nativeURL.standardizedFileURL }
-        }
         let builds = root.appendingPathComponent(".local/feat179/signed").standardizedFileURL
         return NSRunningApplication.runningApplications(withBundleIdentifier: "ai.yijie.feat178.desktop").first { instance in
             guard let bundle = instance.bundleURL?.standardizedFileURL,

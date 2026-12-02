@@ -1,5 +1,7 @@
 # 固定开发客户端 v2
 
+日常入口使用短信账号版。维护者准备好本机账号服务后，桌面「易界」、`pnpm client:dev`、`pnpm tauri:dev` 和 `pnpm tauri:login-local` 在全新安装及已迁移安装上均进入同一登录流程。迁移标记只用于已批准批次的恢复。下文的原 Demo 构建与专项验收记录供维护历史安装时查阅。
+
 2026-10-31，用户明确要求保留完整功能和历史数据，前端热更新，原生代码增量编译后正常重启，不再为每次修改创建新包和全量备份。
 
 `contract-impact = semantic`：更改 Desktop 本地默认开发启动方式；权威源为本仓 `scripts/development-client.py`、`scripts/run-local-demo-fast.sh` 和 `scripts/run-workflow-dev.mjs`。消费者为本机开发者及 Desktop 启动流程，用户已确认此范围。公共 HTTP/IPC、数据库格式、原生权限/审批语义不变；Contracts PR/pin 为 N/A（无公共 wire 变化）。原 `daily:prepare/verify/open` 打包接口及其校验保持。

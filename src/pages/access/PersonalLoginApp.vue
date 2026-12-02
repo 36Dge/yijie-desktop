@@ -60,7 +60,7 @@ async function openWorkspace(epoch: number) {
   }
   if (epoch !== generation) return;
 
-  if (observed) await invoke("personal_resume_workspace_tasks");
+  if (observed || prefs) await invoke("personal_resume_workspace_tasks");
   const [{default: App}, {router}, {usePermissionStore}] = await Promise.all([
     import("../../App.vue"), import("../../router"), import("../../stores/permission.store"),
   ]);
@@ -81,6 +81,13 @@ async function openWorkspace(epoch: number) {
   app.mount(business.value); mounted.value=app; phase.value = "ready";
 }
 
+function workspaceMessage(error: unknown) {
+  if (typeof error === "object" && error !== null && "code" in error && error.code === "native_auth_handover_pending") {
+    return "你的资料正在交接。交接准备完成后，点击重试打开工作空间。";
+  }
+  return "个人工作空间暂时无法打开。";
+}
+
 async function begin() {
   if (phase.value === "waiting" || phase.value === "opening" || phase.value === "closing" || phase.value === "ready") return;
   const epoch = ++generation; freshlyVerified = false;
@@ -90,18 +97,18 @@ async function begin() {
     if (epoch !== generation) return;
     freshlyVerified = true;
     await openWorkspace(epoch);
-  } catch {
+  } catch (error) {
     if (epoch === generation) {
       phase.value = freshlyVerified ? "recover" : "login";
-      note.value = freshlyVerified ? "个人工作空间暂时无法打开。" : "登录尚未完成，请重新打开登录页。";
+      note.value = freshlyVerified ? workspaceMessage(error) : "登录尚未完成，请重新打开登录页。";
     }
   }
 }
 async function retryWorkspace() {
   const epoch = generation;
   try { await openWorkspace(epoch); }
-  catch {
-    if (epoch === generation) { phase.value = "recover"; note.value = "暂时无法打开个人工作空间。"; }
+  catch (error) {
+    if (epoch === generation) { phase.value = "recover"; note.value = workspaceMessage(error); }
   }
 }
 async function cancel() {
@@ -167,9 +174,10 @@ onBeforeUnmount(() => {
       <p role="status" aria-live="polite">{{ phase === "opening" ? "正在打开个人工作空间…" : note }}</p>
       <template v-if="phase === 'recover'">
         <button type="button" @click="retryWorkspace()">重试打开工作空间</button>
+        <button type="button" @click="logout">切换账号</button>
       </template>
       <button v-if="phase === 'closing'" type="button" @click="logout">重试退出</button>
-      <button v-if="phase === 'login' || phase === 'recover'" type="button" @click="begin">重新打开登录页</button>
+      <button v-if="phase === 'login'" type="button" @click="begin">重新打开登录页</button>
       <button v-if="phase === 'waiting' || phase === 'opening'" type="button" @click="cancel">取消</button>
     </section>
   </main>

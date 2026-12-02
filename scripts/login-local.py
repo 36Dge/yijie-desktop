@@ -163,7 +163,7 @@ def personal_web_service(runtime):
 def runtime_paths(use_operator_store=False):
     # Read only the reproducible Runtime candidate already used by this workspace.
     # The model credential is passed as its managed path to Host, never read here.
-    keys=(infra.STATE/"providers" if use_operator_store or (infra.STATE/"active-account-cutover.json").exists() else HOST/".local/secrets")
+    keys=infra.STATE/"providers"
     if use_operator_store and not (infra.STATE/"active-account-cutover.json").exists():
         keys.mkdir(mode=0o700,exist_ok=True)
         for name in ("minimax-api-key","kimi-api-key"):
@@ -289,7 +289,7 @@ def service(binary,args,e,*,cwd=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--account-candidate", action="store_true", help="Use the isolated FEAT-179 account build")
+    parser.add_argument("--account-candidate", action="store_true", help="Compatibility alias for the standard personal account build")
     parser.add_argument("--verification-sms-limit", dest="verification_sms_limit", type=int, choices=[0,1], default=None,
                         help="Optional maximum provider dispatch attempts for this whole account verification (ledger runs default to 0)")
     parser.add_argument("--verify-transfer",type=uuid.UUID,help="Display the separately funded isolated ledger preview in this actual signed-in workspace")
@@ -299,28 +299,23 @@ def main():
     for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
-    if (infra.STATE/"active-account-cutover.json").exists():
-        opts.account_candidate=True
     os.umask(0o077)
-    if opts.verify_transfer and (not opts.account_candidate or opts.qualify or opts.qualify_ledger or opts.verification_sms_limit not in (0,1)):
+    if opts.verify_transfer and (opts.qualify or opts.qualify_ledger or opts.verification_sms_limit not in (0,1)):
         parser.error("--verify-transfer requires the normal account client and an explicit verification SMS budget")
-    if opts.verification_sms_limit is not None and (not opts.account_candidate or any((opts.prepare, opts.configure, opts.renew_sms_budget, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status))):
+    if opts.verification_sms_limit is not None and any((opts.prepare, opts.configure, opts.renew_sms_budget, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status)):
         parser.error("--verification-sms-limit requires an account client launch")
     if opts.qualify_ledger:
-        if not opts.account_candidate: parser.error("--qualify-ledger requires --account-candidate")
         opts.qualify=True
     if opts.status or opts.trust:
         what="status" if opts.status else "trust"
         subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/personal-local.py"),what],check=True);return
-    if opts.renew_sms_budget and not opts.account_candidate:
-        parser.error("SMS allocations require --account-candidate")
-    if opts.account_candidate and not infra.STATE.is_dir() and not (opts.prepare or opts.configure):
-        raise infra.LocalError("账号服务尚未配置，请联系维护人员准备登录环境。")
     if not infra.STATE.is_dir():
         if opts.stop:
             raise infra.LocalError("本机没有此账号环境。")
+        if not (opts.prepare or opts.configure):
+            raise infra.LocalError("账号服务尚未配置，请联系维护人员准备短信登录环境。")
         infra.prepare()
-    if opts.account_candidate and opts.build_only:
+    if opts.build_only:
         with build_lock(CANDIDATE):
             build_host(CANDIDATE)
             desktop_build(CANDIDATE)
@@ -346,16 +341,11 @@ def build_lock(build):
 
 def run_locked(opts):
     if opts.stop:
-        if opts.account_candidate:
-            subprocess.run([sys.executable, "-B", str(ROOT.parent/"yijie-infra/scripts/account-workflows.py"), "--stop"], check=True)
+        subprocess.run([sys.executable, "-B", str(ROOT.parent/"yijie-infra/scripts/account-workflows.py"), "--stop"], check=True)
         infra.compose("stop","-t","-1")
         return
-    build = CANDIDATE if opts.account_candidate else BUILD
-    if opts.account_candidate:
-        api, adapter = infra.build_account_candidate()
-    else:
-        infra.build()
-        api, adapter = infra.BUILD/"personal-local", infra.BUILD/"personal-sms"
+    build = CANDIDATE
+    api, adapter = infra.build_account_candidate()
     if opts.sms_status or opts.authorize_sms or opts.diagnose_sms:
         if opts.diagnose_sms:
             return subprocess.run([adapter,"diagnose"],env=infra.env()).returncode
@@ -366,8 +356,6 @@ def run_locked(opts):
     if not (opts.prepare or opts.build_only or opts.configure or opts.renew_sms_budget):
         desktop_identity()
     infra.prepare()
-    if opts.build_only:
-        build_host(build);desktop_build(build);return
     if opts.prepare:
         infra.db(api);infra.idp();return
     if opts.qualify_ledger:
@@ -376,16 +364,15 @@ def run_locked(opts):
     else:
         infra.db(api)
     if opts.configure:
-        configure(adapter,action="configure-open" if opts.account_candidate else "configure");return
+        configure(adapter,action="configure-open");return
     if opts.renew_sms_budget:
         subprocess.run([adapter,"renew-budget",opts.renew_sms_budget],env=infra.env(),check=True);return
     browser_trust()
     infra.idp()
     status=sms_status(adapter)
-    if status.returncode==4 and opts.account_candidate:
+    if status.returncode==4:
         raise infra.LocalError("短信登录尚未配置，请联系维护人员配置账号服务。")
-    if status.returncode==4:configure(adapter)
-    else:status.check_returncode()
+    status.check_returncode()
     with build_lock(build):
         app=sign_desktop(desktop_build(build),build/"signed")
         host=build_host(build)
@@ -405,7 +392,7 @@ def run_locked(opts):
     if bounded_sms and not opts.qualify:
         receipt_dir.mkdir(mode=0o700,parents=True)
     sms_args = (["serve-ledger-rehearsal",run_id,str(opts.verification_sms_limit or 0)] if bounded_sms
-                else ["serve-open" if opts.account_candidate else "serve"])
+                else ["serve-open"])
     api_args=["serve"]
     if opts.qualify_ledger:
         api_args=["serve-ledger-rehearsal",run_id,*(str(x) for x in opts.qualify_ledger)]
@@ -435,7 +422,6 @@ def run_locked(opts):
         marker=json.loads(active.read_text())
         transfer=str(uuid.UUID(marker["run"]))
         work=infra.STATE/"migrations"/transfer
-        if not (work/"source-retired.json").is_file():raise infra.LocalError("交接准备尚未完成，请从原批次恢复。")
         if not (work/"published.json").is_file():
             workflow_env["YIJIE_ACCOUNT_CUTOVER_RUN"]=transfer
             publication=service(api,["publish-cutover",transfer],infra.env(),cwd=API)
@@ -454,8 +440,7 @@ def run_locked(opts):
             if opts.qualify:
                 e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
                          YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
-                if opts.account_candidate:
-                    e["YIJIE_ACCOUNT_OBSERVE_LOGIN"] = "true"
+                e["YIJIE_ACCOUNT_OBSERVE_LOGIN"] = "true"
             if opts.qualify_ledger: e["YIJIE_ACCOUNT_LEDGER_REHEARSAL"]="true"
             code=run_account_app(app,e,receipt_dir if opts.qualify_ledger else None)
             if opts.qualify:
@@ -485,7 +470,7 @@ def run_locked(opts):
                 verdict = 0 if all((receipt_dir/name).is_file() for name in ("ledger-readback.json","ledger-rendered.json")) else 1
             infra.plain(receipt_dir/"ledger-verdict.json",json.dumps({"run":run_id,"launcher_code":verdict})+"\n")
             return verdict
-        return qualification_result(receipt_dir,run_id,account_login=opts.account_candidate)
+        return qualification_result(receipt_dir,run_id,account_login=True)
 
 if __name__=="__main__":
     try:sys.exit(main())

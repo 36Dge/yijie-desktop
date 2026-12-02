@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -51,7 +52,7 @@ struct Binding {
     user: Uuid,
     tenant: Uuid,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct Stage {
     run: Uuid,
     user: Uuid,
@@ -113,6 +114,16 @@ fn digest(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }
 fn once(dir: &Path, name: &str, b: &[u8]) -> TransferResult<()> {
+    let directory = File::open(dir).map_err(|_| "receipt directory")?;
+    // Serialize the existence check and rename. A stopped writer can leave
+    // an unused temporary file, never a partially readable committed record.
+    if unsafe { libc::flock(directory.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err("receipt lock");
+    }
+    let dest = dir.join(name);
+    if dest.try_exists().map_err(|_| "receipt metadata")? {
+        return directory.sync_all().map_err(|_| "receipt sync");
+    }
     let temp = dir.join(format!(".{}.tmp", Uuid::now_v7()));
     let mut f = OpenOptions::new()
         .create_new(true)
@@ -124,19 +135,13 @@ fn once(dir: &Path, name: &str, b: &[u8]) -> TransferResult<()> {
         f.write_all(b)
             .and_then(|_| f.sync_all())
             .map_err(|_| "receipt write")?;
-        match std::fs::hard_link(&temp, dir.join(name)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(_) => return Err("receipt publication"),
-        }
-        Ok(())
+        std::fs::rename(&temp, &dest).map_err(|_| "receipt publication")?;
+        directory.sync_all().map_err(|_| "receipt sync")
     })();
-    let removed = std::fs::remove_file(temp);
-    result?;
-    removed.map_err(|_| "receipt cleanup")?;
-    File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|_| "receipt sync")
+    if result.is_err() && temp.exists() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
 }
 impl Package {
     pub(crate) fn load(
@@ -370,6 +375,85 @@ impl Package {
         }
         Ok(result)
     }
+}
+
+#[derive(Deserialize)]
+struct ActiveBatch {
+    run: Uuid,
+    manifest: String,
+}
+
+pub(crate) fn preparing_receiver(ws: personal::Workspace) -> Result<bool, NativeAuthError> {
+    let Some(run) = std::env::var_os("YIJIE_ACCOUNT_CUTOVER_RUN") else {
+        return Ok(false);
+    };
+    let run = run
+        .to_str()
+        .and_then(|v| Uuid::parse_str(v).ok())
+        .ok_or(NativeAuthError::InvalidConfiguration)?;
+    let home = PathBuf::from(
+        std::env::var_os("YIJIE_PERSONAL_HOME").ok_or(NativeAuthError::InvalidConfiguration)?,
+    );
+    if !home
+        .join("active-account-cutover.json")
+        .try_exists()
+        .map_err(|_| NativeAuthError::InvalidConfiguration)?
+    {
+        return Ok(false); // Isolated preview before approval.
+    }
+    let batch: ActiveBatch = json(
+        &read(&home, "active-account-cutover.json", 8192)
+            .map_err(|_| NativeAuthError::InvalidConfiguration)?,
+    )
+    .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+    if batch.run != run {
+        return Err(NativeAuthError::InvalidConfiguration);
+    }
+    receiver_state(&home.join("migrations").join(run.to_string()), &batch, ws)
+}
+
+fn receiver_state(
+    dir: &Path,
+    batch: &ActiveBatch,
+    ws: personal::Workspace,
+) -> Result<bool, NativeAuthError> {
+    let invalid = NativeAuthError::InvalidConfiguration;
+    let approved: Stage =
+        json(&read(dir, "owner-approval.json", 8192).map_err(|_| invalid)?).map_err(|_| invalid)?;
+    if approved.run != batch.run || approved.manifest != batch.manifest {
+        return Err(invalid);
+    }
+    if approved.user != ws.user_id || approved.tenant != ws.tenant_id {
+        return Ok(false);
+    }
+    if !dir.join("staged.json").try_exists().map_err(|_| invalid)?
+        || !dir
+            .join("source-retired.json")
+            .try_exists()
+            .map_err(|_| invalid)?
+    {
+        return Err(NativeAuthError::HandoverPending);
+    }
+    let staged: Stage =
+        json(&read(dir, "staged.json", 8192).map_err(|_| invalid)?).map_err(|_| invalid)?;
+    let retired: serde_json::Value =
+        json(&read(dir, "source-retired.json", 8192).map_err(|_| invalid)?).map_err(|_| invalid)?;
+    if staged != approved || retired["run"] != batch.run.to_string() || retired["retired"] != true {
+        return Err(invalid);
+    }
+    if !dir
+        .join("published.json")
+        .try_exists()
+        .map_err(|_| invalid)?
+    {
+        return Ok(true);
+    }
+    let published: serde_json::Value =
+        json(&read(dir, "published.json", 8192).map_err(|_| invalid)?).map_err(|_| invalid)?;
+    if published["run"] != batch.run.to_string() || published["manifest"] != batch.manifest {
+        return Err(invalid);
+    }
+    Ok(false)
 }
 
 // Called only by the signed Native login flow after real OAuth verification.
@@ -618,12 +702,80 @@ pub(crate) async fn personal_apply_approved_migration(
 }
 
 #[tauri::command]
-pub(crate) async fn personal_resume_workspace_tasks(app:tauri::AppHandle,auth:tauri::State<'_,NativeAuthRuntime>)->Result<(),crate::native_auth::CommandError>{
- use tauri::Manager;
- if preview_dir()?.is_some(){
-    let current=auth.personal_current().await?;
-    let chat=app.state::<ChatRuntime>();if !chat.matches_personal(current){return Err(NativeAuthError::InvalidTenant.into())}
-    app.state::<crate::chat::ChatIpcRuntime>().start_scheduled_background(app.clone(),&chat).await.map_err(|_|NativeAuthError::TransportFailed)?;
- }
- Ok(())
+pub(crate) async fn personal_resume_workspace_tasks(
+    app: tauri::AppHandle,
+    auth: tauri::State<'_, NativeAuthRuntime>,
+) -> Result<(), crate::native_auth::CommandError> {
+    use tauri::Manager;
+    if preview_dir()?.is_some() || std::env::var_os("YIJIE_ACCOUNT_CUTOVER_RUN").is_some() {
+        let current = auth.personal_current().await?;
+        if preparing_receiver(current)? {
+            return Err(NativeAuthError::HandoverPending.into());
+        }
+        let chat = app.state::<ChatRuntime>();
+        if !chat.matches_personal(current) {
+            return Err(NativeAuthError::InvalidTenant.into());
+        }
+        app.state::<crate::chat::ChatIpcRuntime>()
+            .start_scheduled_background(app.clone(), &chat)
+            .await
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod handover_tests {
+    use super::*;
+    #[test]
+    fn account_handover_blocks_only_its_recipient_until_retired() {
+        let dir = std::env::temp_dir().join(format!("yijie-handover-{}", Uuid::now_v7()));
+        std::fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let run = Uuid::now_v7();
+        let owner = personal::Workspace {
+            user_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+        };
+        let other = personal::Workspace {
+            user_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+        };
+        let batch = ActiveBatch {
+            run,
+            manifest: "0".repeat(64),
+        };
+        let stamp = serde_json::json!({"run":run,"user":owner.user_id,"tenant":owner.tenant_id,"manifest":"0".repeat(64),"files":{}});
+        once(
+            &dir,
+            "owner-approval.json",
+            &serde_json::to_vec(&stamp).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            receiver_state(&dir, &batch, owner),
+            Err(NativeAuthError::HandoverPending)
+        );
+        assert_eq!(receiver_state(&dir, &batch, other), Ok(false));
+        once(&dir, "staged.json", &serde_json::to_vec(&stamp).unwrap()).unwrap();
+        assert_eq!(
+            receiver_state(&dir, &batch, owner),
+            Err(NativeAuthError::HandoverPending)
+        );
+        once(
+            &dir,
+            "source-retired.json",
+            &serde_json::to_vec(&serde_json::json!({"run":run,"retired":true})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(receiver_state(&dir, &batch, owner), Ok(true));
+        once(
+            &dir,
+            "published.json",
+            &serde_json::to_vec(&serde_json::json!({"run":run,"manifest":batch.manifest})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(receiver_state(&dir, &batch, owner), Ok(false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

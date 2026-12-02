@@ -6,6 +6,7 @@ pub enum NativeAuthError {
     Disabled,
     InvalidConfiguration,
     LoginInProgress,
+    HandoverPending,
     CallbackRejected,
     AuthenticationFailed,
     SignedOut,
@@ -22,6 +23,7 @@ impl NativeAuthError {
         match self {
             Self::Disabled => "native_auth_disabled",
             Self::InvalidConfiguration => "native_auth_configuration_invalid",
+            Self::HandoverPending => "native_auth_handover_pending",
             Self::LoginInProgress => "native_auth_login_in_progress",
             Self::CallbackRejected => "native_auth_callback_rejected",
             Self::AuthenticationFailed => "native_auth_failed",
@@ -39,6 +41,7 @@ impl NativeAuthError {
         match self {
             Self::Disabled => "Native authentication is not enabled.",
             Self::InvalidConfiguration => "Native authentication configuration is invalid.",
+            Self::HandoverPending => "The personal workspace is waiting for its approved handover.",
             Self::LoginInProgress => "A native login is already in progress.",
             Self::CallbackRejected => "The authentication callback was rejected.",
             Self::AuthenticationFailed => "Authentication could not be completed.",
