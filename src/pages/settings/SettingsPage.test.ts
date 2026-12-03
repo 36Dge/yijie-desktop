@@ -34,7 +34,7 @@ async function mountEnabledSettings() {
   const store = usePermissionStore(pinia);
   return {
     store,
-    mountPage: () => mount(SettingsPage, { global: { plugins: [pinia] } }),
+    mountPage: () => mount(SettingsPage, { global: { plugins: [pinia], stubs: { transition: false } } }),
   };
 }
 
@@ -164,10 +164,38 @@ describe("Settings local demo profile", () => {
     const wrapper = await mountDemoFastSettings();
 
     expect(wrapper.text()).toContain("本地快速验证模式");
-    expect(wrapper.text()).toContain("日常使用请打开「易界.app」并登录个人账号");
+    expect(wrapper.text()).toContain("日常使用请打开「易界 AI.app」并登录个人账号");
     expect(wrapper.find("#local-login-username").exists()).toBe(false);
     expect(wrapper.find("#local-login-password").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("登录或更换账户");
     expect(wrapper.text()).not.toContain("退出登录");
+  });
+
+  it("keeps the account and its permissions until the user confirms logout", async () => {
+    const { store, mountPage } = await mountEnabledSettings();
+    store.phase = "ready";
+    const clear = vi.spyOn(store, "clearForLogout");
+    const { nativeAuthClient } = await import("../../api/native-auth-client");
+    const wrapper = mountPage();
+    try {
+      const trigger = wrapper.findAll("button").find(button => button.text() === "退出登录")!;
+      const dialogButton = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'))
+        .find(button => button.textContent === label)!;
+      await trigger.trigger("click");
+      await flushPromises();
+      dialogButton("取消").click();
+      await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
+      expect(nativeAuthClient.logout).not.toHaveBeenCalled();
+      expect(clear).not.toHaveBeenCalled();
+
+      await trigger.trigger("click");
+      await flushPromises();
+      dialogButton("退出登录").click();
+      await flushPromises();
+      expect(nativeAuthClient.logout).toHaveBeenCalledOnce();
+      expect(clear).toHaveBeenCalledOnce();
+    } finally {
+      wrapper.unmount();
+    }
   });
 });

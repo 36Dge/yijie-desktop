@@ -55,6 +55,7 @@ mod native_project;
 pub(crate) mod platform_lifecycle;
 mod projectless;
 pub(crate) mod personal_sends;
+pub(crate) mod credit_usage_labels;
 mod public_tasks;
 mod runtime_permissions;
 pub mod schedules;

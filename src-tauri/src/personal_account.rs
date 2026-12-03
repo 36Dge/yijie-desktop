@@ -170,6 +170,12 @@ pub(crate) async fn personal_open_workspace(
     if receiving {
         crate::personal_migration::apply(&auth, &app.state::<ChatRuntime>(), ws).await?;
     }
+    if !receiving && !personal_qualification_enabled(app.clone()) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = handle.state::<ChatRuntime>().sync_usage_labels(&handle.state::<NativeAuthRuntime>(), ws).await;
+        });
+    }
     Ok(ws)
 }
 #[tauri::command]
@@ -457,14 +463,53 @@ pub(crate) fn personal_qualification_enabled(app: AppHandle) -> bool {
         && std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() == Ok("true")
 }
 #[tauri::command]
+pub(crate) async fn personal_claim_credits(
+    app: AppHandle,
+    webview: tauri::Webview,
+    auth: State<'_, NativeAuthRuntime>,
+    workspace: personal::Workspace,
+    operation_id: Uuid,
+    expected_revision: i64,
+) -> Result<serde_json::Value, CommandError> {
+    directory(&app)?;
+    if webview.label() != "main" {
+        return Err(NativeAuthError::Disabled.into());
+    }
+    auth.claim_credits(workspace, operation_id, expected_revision).await.map_err(Into::into)
+}
+#[tauri::command]
+pub(crate) async fn personal_read_credit_overview(
+    app: AppHandle,
+    auth: State<'_, NativeAuthRuntime>,
+) -> Result<serde_json::Value, CommandError> {
+    directory(&app)?;
+    auth.credit_overview().await.map_err(Into::into)
+}
+#[tauri::command]
 pub(crate) async fn personal_read_credit_history(
     app: AppHandle,
     auth: State<'_, NativeAuthRuntime>,
     book: Option<String>,
     posting_id: Option<Uuid>,
     cursor: Option<String>,
+    usage: Option<personal::UsageQuery>,
 ) -> Result<serde_json::Value, CommandError> {
     directory(&app)?;
+    if let Some(query) = usage {
+        if book.is_some() || posting_id.is_some() || cursor.is_some() {
+            return Err(NativeAuthError::InvalidConfiguration.into());
+        }
+        if query.starts_snapshot() {
+            let ws = auth.personal_current().await?;
+            if let Some(chat) = app.try_state::<ChatRuntime>() {
+                let _ = chat.sync_usage_labels(&auth, ws).await;
+            }
+            if auth.personal_current().await? != ws {
+                return Err(NativeAuthError::SignedOut.into());
+            }
+        }
+        return auth.credit_usage(&query).await.map_err(Into::into);
+    }
     auth.personal_credit_history(book.as_deref(), posting_id, cursor.as_deref())
         .await
         .map_err(Into::into)

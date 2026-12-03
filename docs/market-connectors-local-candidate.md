@@ -8,7 +8,7 @@
 
 ## 账号版连接器入口
 
-从「易界.app」登录后，通过侧栏「连接器」管理当前账号的安装与授权。旧 Demo 的商户凭据已封存，迁入的安装记录按各服务提示重新授权。[账号交接记录](../../yijie/docs/features/FEAT-179-account-first-daily-demo-migration/08-verification-report.md)
+从「易界 AI.app」登录后，通过侧栏「连接器」管理当前账号的安装与授权。旧 Demo 的商户凭据已封存，迁入的安装记录按各服务提示重新授权。[账号交接记录](../../yijie/docs/features/FEAT-179-account-first-daily-demo-migration/08-verification-report.md)
 
 ## 2026-10-08 原 Demo 连接器接入记录
 

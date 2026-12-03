@@ -23,7 +23,7 @@ def main():
     args=parser.parse_args()
     os.umask(0o077)
     build=launcher.CANDIDATE
-    resources=build/"cargo/debug/bundle/macos/易界账号验证.app/Contents/Resources"
+    resources=build/"cargo/debug/bundle/macos"/launcher.APP_BUNDLE_NAME/"Contents/Resources"
     with tempfile.TemporaryDirectory(prefix="product-probe-",dir=build) as temp:
         root=Path(temp).resolve()
         owner,tenant,instance=(str(uuid.uuid4()) for _ in range(3))

@@ -39,6 +39,7 @@ pub(super) struct Intent {
     host: Uuid,
     conversation: Uuid,
     task: Option<Uuid>,
+    title: String,
 }
 
 impl Intent {
@@ -47,10 +48,15 @@ impl Intent {
         auth: &NativeAuthRuntime,
         ws: personal::Workspace,
         operation: Uuid,
+        model: Option<&str>,
     ) -> Result<personal::Admission, NativeAuthError> {
         let mut payload = serde_json::json!({"conversation_ref":self.conversation,"intent_revision":self.revision,"host_instance_id":self.host});
         if let Some(task) = self.task {
             payload["task_id"] = serde_json::json!(task);
+        }
+        payload["display"] = serde_json::json!({"task_title": self.title});
+        if let Some(model) = model {
+            payload["display"]["model"] = model.into();
         }
         let accepted = auth.admit_personal_turn(ws, operation, payload).await?;
         if self.task.is_some_and(|task| task != accepted.task_id) {
@@ -211,6 +217,7 @@ impl ChatRepository {
         project: Option<Uuid>,
         blocks: &[DraftContentBlock],
         variant: &str,
+        model: Option<&str>,
     ) -> Result<personal::Admission, ChatError> {
         let auth = self
             .schedule_dispatch_authority
@@ -224,7 +231,7 @@ impl ChatRepository {
         let intent =
             self.prepare_schedule_intent(operation, session, project, blocks, host, variant)?;
         self.clear_schedule_refusal(operation)?;
-        let result = tauri::async_runtime::block_on(intent.admit(&auth, ws, operation));
+        let result = tauri::async_runtime::block_on(intent.admit(&auth, ws, operation, model));
         self.record_schedule_admission(operation, plan, result)
     }
 
@@ -332,9 +339,9 @@ impl ChatRepository {
         self.connection
             .execute_batch(SCHEMA)
             .map_err(map_sqlite_error)?;
-        let (conversation, task) = if let Some(id) = session {
-            self.session_summary(id)?;
-            self.connection
+        let (conversation, task, title) = if let Some(id) = session {
+            let title = self.session_summary(id)?.title;
+            let (conversation, task) = self.connection
                 .query_row(
                     "SELECT conversation_ref,task_id FROM personal_send_intents
                 WHERE session_id=?1 AND existing_task IS NULL AND task_id IS NOT NULL",
@@ -343,9 +350,12 @@ impl ChatRepository {
                 )
                 .optional()
                 .map_err(map_sqlite_error)?
-                .ok_or(ChatError::NotFound)?
+                .ok_or(ChatError::NotFound)?;
+            (conversation, task, title)
         } else {
-            (operation.to_string(), None)
+            let text = super::database::draft_text_projection(blocks);
+            let title = super::database::initial_task_title(&self.connection, &self.scope, blocks, &text, chrono::Utc::now().timestamp())?;
+            (operation.to_string(), None, title)
         };
         let encoded = match variant {
             Some(value) => {
@@ -370,6 +380,7 @@ impl ChatRepository {
             host: parse(&original_host)?,
             conversation: parse(&conversation)?,
             task: task.as_deref().map(parse).transpose()?,
+            title: title.chars().take(255).collect(),
         })
     }
 
@@ -704,7 +715,8 @@ pub(crate) async fn personal_submit_turn(
             return Err(ChatError::OrchestrationUnavailable.into());
         }
     }
-    let admission = match intent.admit(&auth, ws, operation_id).await {
+    let model = model_intent.as_ref().map(|m| super::models::profile_id(m.profile_id));
+    let admission = match intent.admit(&auth, ws, operation_id, model).await {
         Ok(value) => value,
         Err(NativeAuthError::InsufficientCredits { balance, revision }) => {
             return Ok(Submission::InsufficientCredits {
@@ -781,6 +793,7 @@ mod tests {
         let before = first
             .prepare_personal_intent(operation, None, None, &blocks, host, None)
             .unwrap();
+        assert_eq!(before.title, "account A draft");
         assert_eq!(
             first
                 .connection
@@ -842,12 +855,19 @@ mod tests {
         let follow_up = first
             .prepare_personal_intent(next, Some(session), None, &blocks, host, None)
             .unwrap();
+        assert_eq!(follow_up.title, first.session_summary(session).unwrap().title);
         assert_eq!(follow_up.conversation, before.conversation);
         assert_eq!(follow_up.task, Some(initial.task_id));
         let second = receipt(initial.task_id);
         let _ = first
             .commit_personal_send(next, Some(session), None, &blocks, 1, &second, None)
             .unwrap();
+        let (_, labels) = first.usage_label_batch().unwrap();
+        let labels = serde_json::to_value(labels).unwrap();
+        assert_eq!(labels, serde_json::json!([
+            {"send_id": initial.send_id, "display": {"task_title": before.title}},
+            {"send_id": second.send_id, "display": {"task_title": follow_up.title}},
+        ]));
         assert_eq!(
             first.personal_dispatch_id(second.send_id).unwrap(),
             second.send_id

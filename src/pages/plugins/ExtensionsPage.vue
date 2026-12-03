@@ -2,6 +2,7 @@
 import { computed, inject, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { NButton, NInput } from "naive-ui";
+import { searchInputBorders } from "../../design/theme/field-borders";
 import { expertsUiEnabled } from "../../authorization/experts-ui-config";
 import { CHAT_AUTHORITY_RETRY_KEY } from "../../authorization/chat-authority-recovery";
 import { useExpertSummon } from "../../composables/useExpertSummon";
@@ -60,7 +61,7 @@ async function refresh(): Promise<void> {
         v-model:value="queries[tab]"
         class="extensions-page__search"
         clearable
-        :theme-overrides="{ border: 'var(--yj-border-width) solid var(--yj-color-border-subtle)' }"
+        :theme-overrides="searchInputBorders"
         :placeholder="tab === 'skills' ? '搜索技能名称、描述或分类' : '搜索专家、平台或擅长领域'"
         :input-props="{ 'aria-label': tab === 'skills' ? '搜索技能' : '搜索专家' }"
       >

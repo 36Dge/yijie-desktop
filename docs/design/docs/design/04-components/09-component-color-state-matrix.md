@@ -93,6 +93,8 @@ SI/WI/EI/II 是 2.1.0 新增的可读语义前景，分别映射到 `--yj-color-
 
 ### 3.2 输入框、搜索框与 Chat Composer
 
+积分明细日期框的默认、悬浮和聚焦边框依次取 `--yj-color-border-subtle`、`--yj-color-border-default` 和 `--yj-color-border-strong`，沿用定时任务输入框的色阶。积分明细的分段标签以底色和字重标示选中态。每页条数使用中性灰底、圆角和向下箭头。当前页码采用相同底色，键盘聚焦时数字带下划线，翻页箭头在首末页使用禁用色。连接器与扩展页搜索框、工作流名称和描述框聚焦时使用同一单层 1 px 边框，亮色为 `#B8BEC5`，暗色为 `#69717B`。
+
 2026-10-03 Chat Composer 底座局部覆盖：按用户截图，带工作空间与权限底栏的输入区
 使用 `--yj-color-bg-composer-tray` 圆角底座；输入框保持 card 背景与默认细边框，
 首页和会话均使用 `--yj-shadow-chat-composer` 轻投影。底座不裁切入口焦点，

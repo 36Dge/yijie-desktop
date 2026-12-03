@@ -866,7 +866,8 @@ fn map_projection_native_error(error: NativeAuthError) -> NativeProjectionError 
         NativeAuthError::SignedOut | NativeAuthError::SessionExpired | NativeAuthError::LoginCancelled => {
             NativeProjectionError::Unauthenticated
         }
-        NativeAuthError::InvalidTenant | NativeAuthError::ResponseRejected | NativeAuthError::InsufficientCredits { .. } => {
+        NativeAuthError::InvalidTenant | NativeAuthError::ResponseRejected | NativeAuthError::InsufficientCredits { .. }
+        | NativeAuthError::CreditClaimIneligible | NativeAuthError::CreditClaimLimitReached | NativeAuthError::CreditClaimChanged => {
             NativeProjectionError::Invalid
         }
         NativeAuthError::Disabled
@@ -1098,6 +1099,7 @@ impl AuthService {
                 attempt.expected_issuer.as_str(),
             )
             .await?;
+        callback_code.reply.complete_standard().await;
         let tokens = self.oidc.exchange_code(attempt, callback_code.code).await?;
         self.install_issued_tokens(tokens).await
     }

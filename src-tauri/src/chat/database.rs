@@ -2568,26 +2568,7 @@ impl ChatRepository {
         if !project_exists {
             return Err(ChatError::NotFound);
         }
-        let skill_prose = skill_title::draft_prose(transaction, blocks)?;
-        let title_source = skill_prose.as_deref().unwrap_or(&text_projection);
-        let title = if title_source.trim().is_empty() {
-            let attachment = first_attachment_name(
-                transaction,
-                &scope.owner_user_id,
-                &scope.tenant_id,
-                &DraftTarget::New,
-                blocks,
-                now,
-            )?;
-            let default_title = if skill_prose.is_some() {
-                skill_title::SKILL_ONLY_TITLE
-            } else {
-                "新任务"
-            };
-            fallback_title(attachment.as_deref().unwrap_or(default_title))
-        } else {
-            fallback_title(title_source)
-        };
+        let title = initial_task_title(transaction, scope, blocks, &text_projection, now)?;
         let session_id = Uuid::now_v7();
         let task_id = session_id;
         let client_reference_id = Uuid::now_v7();
@@ -7114,7 +7095,7 @@ pub(super) fn validate_draft_blocks(blocks: &[DraftContentBlock]) -> Result<(), 
     Ok(())
 }
 
-fn draft_text_projection(blocks: &[DraftContentBlock]) -> String {
+pub(super) fn draft_text_projection(blocks: &[DraftContentBlock]) -> String {
     blocks
         .iter()
         .filter_map(|block| match block {
@@ -7127,8 +7108,25 @@ fn draft_text_projection(blocks: &[DraftContentBlock]) -> String {
         .join("\n")
 }
 
+pub(super) fn initial_task_title(
+    db: &Connection,
+    scope: &ChatScope,
+    blocks: &[DraftContentBlock],
+    text: &str,
+    now: i64,
+) -> Result<String, ChatError> {
+    let prose = skill_title::draft_prose(db, blocks)?;
+    let source = prose.as_deref().unwrap_or(text);
+    if !source.trim().is_empty() {
+        return Ok(fallback_title(source));
+    }
+    let attachment = first_attachment_name(db, &scope.owner_user_id, &scope.tenant_id, &DraftTarget::New, blocks, now)?;
+    let default = if prose.is_some() { skill_title::SKILL_ONLY_TITLE } else { "新任务" };
+    Ok(fallback_title(attachment.as_deref().unwrap_or(default)))
+}
+
 fn first_attachment_name(
-    transaction: &Transaction<'_>,
+    transaction: &Connection,
     owner_user_id: &str,
     tenant_id: &str,
     draft_target: &DraftTarget,

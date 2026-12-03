@@ -9,11 +9,13 @@ import { localWhitelistLoginEnabled } from "../../authorization/local-whitelist-
 import { authoritativePermissionUiEnabled } from "../../authorization/permission-ui-config";
 import type { PermissionPhase } from "../../domain/permissions";
 import { usePermissionStore } from "../../stores/permission.store";
+import YjLogoutDialog from "../../components/yijie/YjLogoutDialog.vue";
 
 const permissionStore = usePermissionStore();
 const operationPending = ref(false);
 const operationMessage = ref<string | null>(null);
 const signedOut = ref(false);
+const logoutOpen = ref(false);
 const localUsername = ref("");
 const localPassword = ref("");
 const localUsernameError = ref<string | null>(null);
@@ -188,7 +190,7 @@ async function selectTenant(tenantId: string): Promise<void> {
         <div v-if="demoFastLocalProfileEnabled" class="access-state" role="status">
           <h2>本地快速验证模式</h2>
           <n-text>
-            此构建使用本地验证工作空间。日常使用请打开「易界.app」并登录个人账号。
+            此构建使用本地验证工作空间。日常使用请打开「易界 AI.app」并登录个人账号。
           </n-text>
         </div>
 
@@ -213,7 +215,8 @@ async function selectTenant(tenantId: string): Promise<void> {
               class="button yj-control yj-control--regular"
               type="button"
               :disabled="operationPending"
-              @click="logout"
+              aria-haspopup="dialog"
+              @click="logoutOpen = true"
             >
               退出登录
             </button>
@@ -285,7 +288,8 @@ async function selectTenant(tenantId: string): Promise<void> {
               class="button yj-control yj-control--regular"
               type="button"
               :disabled="operationPending"
-              @click="logout"
+              aria-haspopup="dialog"
+              @click="logoutOpen = true"
             >
               退出登录
             </button>
@@ -360,10 +364,13 @@ async function selectTenant(tenantId: string): Promise<void> {
       </n-card>
 
       <n-card class="page__card" title="Sidecar" :bordered="false">
-        <n-text v-if="personalLoginEnabled">登录后，易界为当前个人工作空间启动任务服务。</n-text>
+        <n-text v-if="personalLoginEnabled">登录后，易界 AI 为当前个人工作空间启动任务服务。</n-text>
         <n-text v-else>Desktop 自动管理 Codex Runtime 与 yijie-agent-host sidecar，无需用户登录。</n-text>
       </n-card>
     </div>
+    <YjLogoutDialog v-model:show="logoutOpen"
+      :description="personalLoginEnabled ? undefined : '退出后，需要重新登录才能访问当前账号。'"
+      @confirm="logout" />
   </section>
 </template>
 

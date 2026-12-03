@@ -18,7 +18,7 @@ import uuid
 import tempfile
 import time
 from account_dev_ui import account_dev_ui
-from daily_product import media_environment
+from daily_product import APP_BUNDLE_NAME, media_environment
 from personal_signing import SigningRequired, desktop_identity, sign_desktop, sign_new_host, verified_host_hash
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -104,11 +104,11 @@ def desktop_build(build=BUILD, *, hot_reload=False):
                            "frontendDist": "../.local/feat179/frontend"}
     resources=expert_resources()
     subprocess.run(["node","scripts/sync-native-skill-resources.mjs","--check"],cwd=ROOT,check=True)
-    config["bundle"]={"resources":{str(resources[0]):"skill-packages-experts",
-                                  str(ROOT/".local/skill-marketplace"):"skill-marketplace",
-                                  str(ROOT/".local/skill-packages"):"skill-packages"}}
+    config["bundle"]["resources"]={str(resources[0]):"skill-packages-experts",
+                                   str(ROOT/".local/skill-marketplace"):"skill-marketplace",
+                                   str(ROOT/".local/skill-packages"):"skill-packages"}
     subprocess.run(["pnpm","exec","tauri","build","--debug","--bundles","app","--no-sign",*features,"--config",json.dumps(config)],cwd=ROOT,env=e,check=True)
-    bundle=build/"cargo/debug/bundle/macos/易界账号验证.app"
+    bundle=build/"cargo/debug/bundle/macos"/APP_BUNDLE_NAME
     if not bundle.is_dir(): raise infra.LocalError("独立账号 App 构建输出缺失。")
     return bundle
 
@@ -411,6 +411,8 @@ def run_locked(opts):
     with build_lock(build):
         app=sign_desktop(desktop_build(build, hot_reload=hot_reload),build/"signed")
         host=build_host(build)
+    if subprocess.run(["/usr/bin/swift", ROOT/"scripts/register-account-return.swift", ROOT, app.parents[2]]).returncode:
+        print("暂未更新易界 AI 的浏览器返回链接关联。", file=sys.stderr)
     runtime={}
     if not opts.qualify:
         try:runtime=runtime_paths(use_operator_store=bool(opts.verify_transfer))

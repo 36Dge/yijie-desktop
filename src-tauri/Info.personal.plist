@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>易界 AI</string>
+  <key>CFBundleName</key><string>易界 AI</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>com.yijie.ai.connector-return</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key><array><string>yijie</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleURLName</key><string>ai.yijie.feat178.desktop.login-return</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key><array><string>yijie-account</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>

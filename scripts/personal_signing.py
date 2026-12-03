@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from daily_product import APP_BUNDLE_NAME
 
 DESKTOP = "ai.yijie.feat178.desktop"
 
@@ -64,8 +65,8 @@ def verified_host_hash(host, requirement):
 def sign_desktop(source,outbase):
     cert,profile,rights=desktop_identity()
     info=plistlib.loads((source/"Contents/Info.plist").read_bytes())
-    if info.get("CFBundleIdentifier")!=DESKTOP:raise SigningRequired("本地客户端 bundle 标识不符。")
-    executable=info["CFBundleExecutable"];name="易界账号验证"
+    if source.name != APP_BUNDLE_NAME or info.get("CFBundleIdentifier")!=DESKTOP:raise SigningRequired("本地客户端 bundle 名称或标识不符。")
+    executable=info["CFBundleExecutable"]
     binary=source/"Contents/MacOS"/executable
     digest=hashlib.sha256()
     with binary.open("rb") as f:
@@ -76,11 +77,11 @@ def sign_desktop(source,outbase):
             digest.update(asset.relative_to(source).as_posix().encode())
             with asset.open("rb") as data:
                 digest.update(hashlib.file_digest(data,"sha256").digest())
-    dest=outbase/digest.hexdigest()/ (name+".app")
+    dest=outbase/digest.hexdigest()/APP_BUNDLE_NAME
     if not dest.exists():
         dest.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent,prefix="sign-") as tmp:
-            temp=Path(tmp); candidate=temp/(name+".app")
+            temp=Path(tmp); candidate=temp/APP_BUNDLE_NAME
             shutil.copytree(source,candidate,symlinks=True)
             shutil.copy2(profile,candidate/"Contents/embedded.provisionprofile")
             ent=temp/"entitlements.plist";ent.write_bytes(plistlib.dumps(rights))

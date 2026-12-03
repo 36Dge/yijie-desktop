@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
 import { NAlert, NButton, NCard, NInput, NModal, NSkeleton } from "naive-ui";
+import { searchInputBorders } from "../../design/theme/field-borders";
 import { filterConnectors, type ReadConnectorRules, type ConnectorAction, type ConnectorPageView } from "../../domain/connector-ui";
 import YjPage from "../yijie/YjPage.vue";
 import YjPageHeader from "../yijie/YjPageHeader.vue";
@@ -67,7 +68,7 @@ watch(() => props.model.phase, phase => { if (phase === "permission-denied") { d
       <div class="connector-market__toolbar">
         <YjTabs v-model="tab" variant="line" :items="tabs" aria-label="连接器视图" :panel-id="panelId" />
         <NInput v-model:value="query" class="connector-market__search" clearable placeholder="搜索连接器"
-          :theme-overrides="{ border: 'var(--yj-border-width) solid var(--yj-color-border-subtle)' }"
+          :theme-overrides="searchInputBorders"
           :input-props="{ 'aria-label': '搜索连接器' }">
           <template #prefix><YjIcon name="search" size="sm" tone="muted" /></template>
         </NInput>

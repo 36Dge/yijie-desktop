@@ -1,16 +1,18 @@
 # 本机日常账号客户端
 
-从桌面或个人「应用程序」打开「易界.app」。图标会等待 Docker Desktop 就绪，再启动本机签名的账号客户端。终端里可以在 `yijie-desktop` 目录运行 `pnpm client:dev`。首次使用通过手机短信验证进入个人工作空间，之后按账号身份读取权限、聊天、定时任务与积分。[手机号登录与本机服务](personal-login-local.md)
+从桌面或个人「应用程序」打开「易界 AI.app」。图标会等待 Docker Desktop 就绪，再启动本机签名的账号客户端。终端里可以在 `yijie-desktop` 目录运行 `pnpm client:dev`。首次使用通过手机短信验证进入个人工作空间，之后按账号身份读取权限、聊天、定时任务与积分。[手机号登录与本机服务](personal-login-local.md)
 
 ## 日常入口
 
 | 入口 | 行为 |
 | --- | --- |
-| 桌面和 `~/Applications` 中的「易界.app」 | 已有账号窗口时将它切到前台，完整退出后再打开才会构建并启动客户端。 |
+| 桌面和 `~/Applications` 中的「易界 AI.app」 | 已有账号窗口时将它切到前台，完整退出后再打开才会构建并启动客户端。 |
 | `pnpm client:dev`、`pnpm tauri:dev` | 启动同一账号客户端。终端入口要求 Docker 已运行，已有实例占用账号环境时会提示先正常退出。 |
 | `pnpm tauri:demo-fast`、`pnpm tauri:login-local`、`pnpm client:account-candidate` | 兼容命令也进入同一账号版。新安装和已迁移安装使用相同的默认入口。 |
 
 两个图标指向项目生成的小型启动器，启动提示由本次账号启动流程显示。改动 Swift 启动器本身或移动项目目录后，使用 `pnpm client:install-entry` 更新图标入口。[图标安装脚本](../scripts/install-development-entry.py) · [命令与启动路由](../scripts/development-client.py)
+
+客户端的正式名称是「易界 AI」。安装器会在桌面和个人「应用程序」中建立 `易界 AI.app`，并迁移能通过项目构建记录核对的旧快捷方式。直接使用旧文件路径的脚本需改用新路径，这项本地启动接口变更为 `contract-impact = breaking`。账号客户端沿用原有的应用标识、签名身份和钥匙串访问组。若 macOS 仍把登录返回链接关联到本项目的旧构建，启动器会登记当前签名包，并注销已退出的旧构建在启动服务中的登记，历史包留存于原目录。
 
 ## 运行中的账号窗口怎样更新
 

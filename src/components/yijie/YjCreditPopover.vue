@@ -16,7 +16,9 @@ import { useSettingsSubmenuHover } from "../../composables/useSettingsSubmenuHov
 import { useChatStore } from "../../stores/chat.store";
 import YjIcon from "./YjIcon.vue";
 import YjAboutDialog from "./YjAboutDialog.vue";
+import YjLogoutDialog from "./YjLogoutDialog.vue";
 import YjCreditHistoryDialog from "./YjCreditHistoryDialog.vue";
+import YjCreditMigrationReceipt from "./YjCreditMigrationReceipt.vue";
 import YjSettingsPreferences from "./YjSettingsPreferences.vue";
 import YjSettingsToast from "./YjSettingsToast.vue";
 
@@ -46,14 +48,22 @@ const balance = computed(() => {
 });
 
 const aboutOpen = ref(false);
+const logoutOpen = ref(false);
 const historyOpen = ref(false);
 const observeHistory = ref(false);
-function showRehearsalHistory() { opened.value=false; observeHistory.value=true; historyOpen.value=true; }
+let reportingTransfer = false;
+function showRehearsalHistory() { opened.value = false; observeHistory.value = true; }
 async function visibleDuringRehearsal(item: Posting) {
-  if (!observeHistory.value || item.kind !== "migration_transfer") return;
-  observeHistory.value=false;
-  try { await invoke("personal_qualify_binding", { renderedPostingId:item.posting_id }); }
-  catch { observeHistory.value=true; }
+  if (!observeHistory.value || reportingTransfer || item.kind !== "migration_transfer") return;
+  reportingTransfer = true;
+  try {
+    await invoke("personal_qualify_binding", { renderedPostingId: item.posting_id });
+    observeHistory.value = false;
+  } catch {
+    // Keep the genuine receipt visible if native qualification is unavailable.
+  } finally {
+    reportingTransfer = false;
+  }
 }
 onMounted(() => {
   if (personalLoginEnabled && import.meta.env.VITE_YIJIE_ACCOUNT_CANDIDATE === "true") window.addEventListener("yijie:observe-credit-history", showRehearsalHistory);
@@ -241,7 +251,7 @@ watch(panel, (element, _, onCleanup) => {
       </button>
       <template v-if="personalLoginEnabled">
         <hr class="credit-divider" />
-        <button type="button" class="chat-control-option credit-row credit-logout" data-settings-row @click="requestPersonalLogout">
+        <button type="button" class="chat-control-option credit-row credit-logout" data-settings-row aria-haspopup="dialog" @click="opened = false; logoutOpen = true">
           <YjIcon name="logout" size="sm" tone="error" :stroke-width="compactNavigationStrokeWidth" />
           <span>退出账号</span>
         </button>
@@ -257,7 +267,9 @@ watch(panel, (element, _, onCleanup) => {
     </section>
   </NPopover>
   <YjAboutDialog v-model:show="aboutOpen" @closed="focusTrigger" />
-  <YjCreditHistoryDialog v-if="personalLoginEnabled" v-model:show="historyOpen" :observe-first="observeHistory" @visible="visibleDuringRehearsal" @closed="focusTrigger" />
+  <YjLogoutDialog v-if="personalLoginEnabled" v-model:show="logoutOpen" @confirm="requestPersonalLogout" @closed="focusTrigger" />
+  <YjCreditHistoryDialog v-if="personalLoginEnabled" v-model:show="historyOpen" @closed="focusTrigger" />
+  <YjCreditMigrationReceipt v-if="personalLoginEnabled && observeHistory" v-model:show="observeHistory" @visible="visibleDuringRehearsal" />
   <YjSettingsToast v-if="toast" :key="toast.id" :text="toast.text" :success="toast.success" @dismiss="toast = null" />
 </template>
 <style scoped>
@@ -326,10 +338,11 @@ watch(panel, (element, _, onCleanup) => {
   background: var(--yj-settings-avatar-background);
 }
 .credit-avatar img {
+  /* The source has transparent margins. This crop fills 74% of the circle with the mascot. */
   position: absolute;
-  top: -1.5%;
-  left: -30%;
-  width: 188%;
+  top: 4%;
+  left: -21.5%;
+  width: 168%;
   max-width: none;
   height: auto;
 }

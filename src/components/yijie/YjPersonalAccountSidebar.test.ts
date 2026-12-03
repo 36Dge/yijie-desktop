@@ -26,12 +26,12 @@ it("mounts the personal account and credit statement entry in the signed-in side
   sidebar.unmount();
 });
 
-it("shows the verified account profile and places logout after About", async () => {
+it("shows the verified account profile and asks before signing out from its menu", async () => {
   bindPersonalWorkspace("menu-user", "menu-tenant", "用户(157****2186)");
   const logout = vi.fn();
   window.addEventListener(personalLogoutEvent, logout);
   const wrapper = mount(YjCreditPopover, {
-    attachTo: document.body, props: { collapsed: false }, global: { plugins: [createPinia()] },
+    attachTo: document.body, props: { collapsed: false }, global: { plugins: [createPinia()], stubs: { transition: false } },
   });
   try {
     await wrapper.get("button").trigger("click");
@@ -47,6 +47,19 @@ it("shows the verified account profile and places logout after About", async () 
     expect(last.previousElementSibling?.tagName).toBe("HR");
     expect(last.querySelector(".yj-icon--error")).toBeTruthy();
     last.click();
+    await flushPromises();
+    const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    expect(dialog().textContent).toContain("退出当前账号？");
+    expect(logout).not.toHaveBeenCalled();
+    dialog().querySelector<HTMLButtonElement>('[aria-label="关闭退出确认"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
+    expect(logout).not.toHaveBeenCalled();
+
+    await wrapper.get("button.credit-trigger").trigger("click");
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>(".credit-logout")!.click();
+    await flushPromises();
+    Array.from(dialog().querySelectorAll("button")).find(button => button.textContent === "退出登录")!.click();
     expect(logout).toHaveBeenCalledOnce();
   } finally {
     wrapper.unmount();

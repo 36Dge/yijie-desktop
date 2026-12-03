@@ -23,6 +23,34 @@ pub struct LoopbackCallback {
 #[derive(Debug)]
 pub struct CallbackCode {
     pub code: SecretValue,
+    pub reply: CallbackReply,
+}
+
+#[derive(Debug)]
+pub struct CallbackReply(TcpStream);
+
+impl CallbackReply {
+    pub async fn complete_standard(mut self) {
+        respond(
+            &mut self.0,
+            200,
+            "Authentication complete. Return to Yijie AI.",
+        )
+        .await;
+    }
+
+    pub async fn complete_personal(mut self, signed_in: bool) {
+        if !signed_in {
+            respond(&mut self.0, 400, "登录未完成，请返回易界 AI 重新登录。").await;
+            return;
+        }
+        let (html, csp) = super::browser_return::success_document();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: {csp}\r\nConnection: close\r\n\r\n{html}",
+            html.len()
+        );
+        write_response(&mut self.0, &response).await;
+    }
 }
 
 impl LoopbackCallback {
@@ -69,23 +97,16 @@ impl LoopbackCallback {
 
             match read_request(&mut stream, self.port, expected_state, expected_issuer).await {
                 Ok(code) => {
-                    respond(
-                        &mut stream,
-                        200,
-                        if personal_login {
-                            "手机号验证已完成，请返回易界。"
-                        } else {
-                            "Authentication complete. Return to Yijie AI."
-                        },
-                    )
-                    .await;
-                    return Ok(CallbackCode { code });
+                    return Ok(CallbackCode {
+                        code,
+                        reply: CallbackReply(stream),
+                    });
                 }
                 Err(CallbackParseError::WrongPath) => {
                     respond(&mut stream, 404, "Not found.").await;
                 }
                 Err(CallbackParseError::Cancelled) if personal_login => {
-                    respond(&mut stream, 200, "已取消登录，可以关闭此页面并返回易界。").await;
+                    respond(&mut stream, 200, "已取消登录，可以关闭此页面并返回易界 AI。").await;
                     return Err(NativeAuthError::LoginCancelled);
                 }
                 Err(CallbackParseError::Rejected | CallbackParseError::Cancelled) => {
@@ -218,7 +239,10 @@ fn parse_request(
     if expected_hash.ct_eq(&received_hash).unwrap_u8() != 1 {
         return Err(CallbackParseError::Rejected);
     }
-    if issuer.as_deref().is_some_and(|value| value != expected_issuer) {
+    if issuer
+        .as_deref()
+        .is_some_and(|value| value != expected_issuer)
+    {
         return Err(CallbackParseError::Rejected);
     }
     if session_state.is_some_and(|value| {
@@ -252,8 +276,15 @@ async fn respond(stream: &mut TcpStream, status: u16, message: &str) {
         "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{message}",
         message.len()
     );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
+    write_response(stream, &response).await;
+}
+
+async fn write_response(stream: &mut TcpStream, response: &str) {
+    let _ = timeout(READ_TIMEOUT, async {
+        stream.write_all(response.as_bytes()).await?;
+        stream.shutdown().await
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -262,6 +293,46 @@ mod tests {
 
     fn request(target: &str, port: u16) -> Vec<u8> {
         format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").into_bytes()
+    }
+
+    #[tokio::test]
+    async fn personal_callback_presents_the_result_of_session_installation() {
+        for signed_in in [true, false] {
+            let callback = LoopbackCallback::bind().await.unwrap();
+            let port = callback.port;
+            let browser = async {
+                let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                    .await
+                    .unwrap();
+                socket
+                    .write_all(&request(
+                        "/oauth/callback?code=example-code&state=current",
+                        port,
+                    ))
+                    .await
+                    .unwrap();
+                let mut response = String::new();
+                socket.read_to_string(&mut response).await.unwrap();
+                response
+            };
+            let desktop = async {
+                let result = callback
+                    .wait_for_code("current", "https://identity.example/")
+                    .await
+                    .unwrap();
+                assert_eq!(result.code.expose(), "example-code");
+                result.reply.complete_personal(signed_in).await;
+            };
+            let (response, ()) = tokio::join!(browser, desktop);
+            assert_eq!(response.contains("text/html; charset=utf-8"), signed_in);
+            assert_eq!(response.contains("登录成功"), signed_in);
+            assert_eq!(
+                response.contains(super::super::browser_return::APP_URL),
+                signed_in
+            );
+            assert!(response.contains("Cache-Control: no-store"));
+            assert!(!response.contains("example-code"));
+        }
     }
 
     #[tokio::test]

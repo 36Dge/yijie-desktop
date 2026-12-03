@@ -349,7 +349,7 @@ describe("local Demo credits", () => {
     Array.from(buttons).find(button => button.textContent?.trim() === "关于")!.click();
     await flushPromises();
     expect(wrapper.get("button").attributes("aria-expanded")).toBe("false");
-    const dialog = document.querySelector('[role="dialog"][aria-label="关于易界"]')!;
+    const dialog = document.querySelector('[role="dialog"][aria-label="关于易界 AI"]')!;
     expect([...dialog.querySelectorAll("dd")].map(row => row.textContent)).toEqual([desktopVersionLabel, desktopRelease.commit, "2026年11月29日"]);
     wrapper.unmount();
   });

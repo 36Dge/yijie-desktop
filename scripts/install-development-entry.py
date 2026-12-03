@@ -8,6 +8,7 @@ import plistlib
 import shutil
 import subprocess
 import uuid
+from daily_product import APP_BUNDLE_NAME, PRODUCT_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 IDENTIFIER = "ai.yijie.development-entry"
@@ -22,11 +23,18 @@ def recorded(app):
             and plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("YijieProjectRoot") == str(ROOT))
 
 
+def owned_shortcut(link, builds):
+    if not link.is_symlink():
+        return False
+    try:
+        target = link.resolve(strict=True)
+        legacy = ROOT / ".local/development/launcher/易界.app"
+        return (target == legacy or target.parent.parent == builds) and recorded(target)
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def install(prepare=False):
-    output = ROOT / ".local/development/launcher"
-    app = output / "易界.app"
-    receipt = output / "build.json"
-    executable = app / "Contents/MacOS/YijieDevelopmentEntry"
     python = shutil.which("python3")
     pnpm = shutil.which("pnpm")
     if not python or not pnpm:
@@ -35,8 +43,8 @@ def install(prepare=False):
                   if (p / "Contents/Resources/bin/docker").is_file())
     tool_paths = list(dict.fromkeys([str(Path(pnpm).parent), str(Path(python).parent),
                                    str(Path.home() / ".cargo/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
-    info = {"CFBundleIdentifier": IDENTIFIER, "CFBundleExecutable": executable.name,
-            "CFBundleName": "易界", "CFBundleDisplayName": "易界", "CFBundlePackageType": "APPL",
+    info = {"CFBundleIdentifier": IDENTIFIER, "CFBundleExecutable": "YijieDevelopmentEntry",
+            "CFBundleName": PRODUCT_NAME, "CFBundleDisplayName": PRODUCT_NAME, "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "CFBundleIconFile": "icon.icns",
             "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0", "LSMultipleInstancesProhibited": True,
             "NSSupportsAutomaticTermination": False, "NSSupportsSuddenTermination": False,
@@ -45,9 +53,8 @@ def install(prepare=False):
     source = ROOT / "scripts/development-entry.swift"
     config = plistlib.dumps(info, sort_keys=True)
     digest = hashlib.sha256(source.read_bytes() + config).hexdigest()
-    legacy = app
     output = ROOT / ".local/development/launcher-builds" / digest
-    app = output / "易界.app"
+    app = output / APP_BUNDLE_NAME
     receipt = output / "build.json"
     executable = app / "Contents/MacOS/YijieDevelopmentEntry"
     if app.exists():
@@ -71,13 +78,10 @@ def install(prepare=False):
     if prepare:
         print("启动入口已构建。")
         return
-    links = [Path.home() / "Applications/易界.app", Path.home() / "Desktop/易界.app"]
+    directories = [Path.home() / "Applications", Path.home() / "Desktop"]
+    links = [directory / APP_BUNDLE_NAME for directory in directories]
     for link in links:
-        if link.is_symlink():
-            target = link.resolve(strict=True)
-            if (target == legacy or target.parent.parent == output.parent) and recorded(target):
-                continue
-        if link.exists() or link.is_symlink():
+        if (link.exists() or link.is_symlink()) and not owned_shortcut(link, output.parent):
             raise ValueError("Existing user entry left untouched: " + str(link))
     for link in links:
         if link.is_symlink() and link.resolve() == app:
@@ -88,7 +92,12 @@ def install(prepare=False):
             os.replace(temporary, link)
         finally:
             temporary.unlink(missing_ok=True)
-    print("Fixed launcher installed:", Path.home() / "Desktop/易界.app")
+    # Retire only old project-owned aliases, after both new shortcuts are ready.
+    for directory in directories:
+        old_link = directory / "易界.app"
+        if owned_shortcut(old_link, output.parent):
+            old_link.unlink()
+    print("Fixed launcher installed:", links[-1])
     print("Only this project-owned launcher was built; no desktop package or data copy.")
 
 

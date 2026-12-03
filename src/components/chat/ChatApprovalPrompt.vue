@@ -61,7 +61,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.approval-prompt { box-sizing:border-box; width:100%; min-width:0; display:grid; gap:var(--yj-space-4); padding:var(--yj-space-4); border:var(--yj-border-width) solid var(--yj-color-border-default); border-radius:var(--yj-radius-xl); background:var(--yj-color-bg-card); color:var(--yj-color-text-primary); }
+.approval-prompt { box-sizing:border-box; width:100%; min-width:0; display:grid; gap:var(--yj-space-4); padding:var(--yj-space-4); border:var(--yj-border-width) solid var(--yj-color-border-subtle); border-radius:var(--yj-radius-chat-composer); background:var(--yj-color-bg-card); color:var(--yj-color-text-primary); }
 .approval-prompt__body { min-width:0; max-height:min(32vh, var(--yj-layout-chat-activity-max-height)); overflow:auto; }
 header { display:flex; align-items:center; gap:var(--yj-space-2); color:var(--yj-color-text-tertiary); font-size:var(--yj-font-size-caption); }
 .approval-prompt__question { display:block; margin-block-start:var(--yj-space-2); font-size:var(--yj-font-size-body); font-weight:var(--yj-font-weight-semibold); overflow-wrap:anywhere; white-space:pre-wrap; }

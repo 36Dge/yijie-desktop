@@ -146,7 +146,7 @@ def snapshot(root, environment):
 
 
 def require_unchanged(before, after):
-    require(before == after, "编译期间源码发生变化，已停止打开旧产物；请重新点击易界。")
+    require(before == after, "编译期间源码发生变化，已停止打开旧产物；请重新点击易界 AI。")
 
 
 def run(root, environment, repository, *command):
@@ -408,7 +408,7 @@ def verify_build(root, environment, run_id):
     for component, artifact in {"native": "desktop", "helper": "helper", "host": "host", "worker": "worker", "media": "media"}.items():
         if record["build_plan"]["actions"][component] == "reuse":
             require(artifacts[artifact] == record["reusable_artifacts"].get(artifact), "复用组件发生变化：" + component)
-    verified = {**record, "phase": "verified", "message": "更新检查完成，正在打开易界…", "artifacts": artifacts}
+    verified = {**record, "phase": "verified", "message": "更新检查完成，正在打开易界 AI…", "artifacts": artifacts}
     write_state(root, verified, "startup-build.json")
     write_state(root, verified)
     print("DAILY PREFLIGHT: current sources and built artifacts verified; opening client", flush=True)

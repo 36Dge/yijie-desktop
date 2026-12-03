@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light;
+  --canvas: #fcfdfc;
+  --lime-wash: #eef7dc;
+  --mint-wash: #e9f7f3;
+  --paper: white;
+  --edge: #e8ece9;
+  --ink: #25282b;
+  --body-text: #404040;
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #191c20;
+    --lime-wash: #242b22;
+    --mint-wash: #202a2b;
+    --paper: #25282b;
+    --edge: #353a3d;
+    --ink: #f5f7fa;
+    --body-text: #d6d6d6;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: radial-gradient(ellipse at bottom left, var(--lime-wash), transparent 55%),
+              radial-gradient(ellipse at top right, var(--mint-wash), transparent 65%);
+}
+.card {
+  width: min(100%, 414px);
+  min-height: min(500px, calc(100svh - 48px));
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: 40px clamp(20px, 6vw, 34px);
+  gap: 24px;
+  text-align: center;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 24px;
+  box-shadow: 0 18px 60px -34px rgb(32 65 48 / 30%);
+}
+.brand, h1 { display: flex; justify-content: center; align-items: center; gap: 10px; }
+.brand { font-size: 20px; font-weight: 650; }
+.brand-mark { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 10px; background: white; }
+.brand-mark svg { width: 44px; height: 44px; }
+.result { align-self: center; }
+h1 { gap: 8px; margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.check { flex: none; width: 18px; height: 18px; color: #157747; }
+p { margin: 10px 0 24px; color: var(--body-text); font-size: 14px; font-weight: 400; }
+.open-app {
+  display: grid;
+  min-height: 49px;
+  place-items: center;
+  border-radius: 12px;
+  background: #c3f35b;
+  color: #25282b;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.open-app:hover { background: #cffa71; }
+.open-app:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }

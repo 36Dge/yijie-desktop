@@ -3,13 +3,15 @@ export type LoginGuidePhase = "login" | "waiting" | "resetting" | "opening" | "r
 </script>
 
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from "vue";
+import { defineAsyncComponent, onScopeDispose, ref, watch } from "vue";
 import mascot from "../../assets/mascot/otter-awake.webp";
 import { useThemeStore } from "../../stores/theme.store";
 import "../../styles/variables.css";
 
 const props = defineProps<{ phase: LoginGuidePhase; note: string; canCopy: boolean }>();
 defineEmits<{ login: []; copy: []; restart: []; cancel: []; retryWorkspace: []; logout: [] }>();
+const YjLogoutDialog = defineAsyncComponent(() => import("../../components/yijie/YjLogoutDialog.vue"));
+const confirmSwitch = ref(false);
 
 const theme = useThemeStore();
 const disconnect = theme.connect();
@@ -18,7 +20,10 @@ onScopeDispose(disconnect);
 
 const loginButton = ref<HTMLButtonElement | null>(null);
 function focusLogin() { loginButton.value?.focus({ preventScroll: true }); }
-watch(() => props.phase, phase => { if (phase === "login") focusLogin(); }, { flush: "post" });
+watch(() => props.phase, phase => {
+  confirmSwitch.value = false;
+  if (phase === "login") focusLogin();
+}, { flush: "post" });
 </script>
 
 <template>
@@ -27,9 +32,9 @@ watch(() => props.phase, phase => { if (phase === "login") focusLogin(); }, { fl
     <section class="guide-content">
       <img class="mascot" :src="mascot" width="1070" height="594" alt="易界水獭" draggable="false" />
       <h1 id="personal-heading">欢迎来到易界 AI</h1>
-      <button v-if="phase === 'login'" ref="loginButton" type="button" class="primary" @click="$emit('login')">登录</button>
+      <button v-if="phase === 'login'" ref="loginButton" type="button" class="primary login-button" @click="$emit('login')">登录</button>
       <template v-else-if="phase === 'waiting'">
-        <button class="primary" type="button" disabled><span class="spinner" aria-hidden="true"></span>登录中…</button>
+        <button class="primary login-button" type="button" disabled><span class="spinner" aria-hidden="true"></span>登录中…</button>
         <div class="browser-help">
           <h2>没有自动打开浏览器？</h2>
           <p>复制登录链接，在这台电脑的浏览器中完成验证。</p>
@@ -42,7 +47,8 @@ watch(() => props.phase, phase => { if (phase === "login") focusLogin(); }, { fl
       </template>
       <template v-else-if="phase === 'recover'">
         <button type="button" class="primary" @click="$emit('retryWorkspace')">重试打开工作空间</button>
-        <button type="button" class="text-button cancel" @click="$emit('logout')">切换账号</button>
+        <button type="button" class="text-button cancel" aria-haspopup="dialog" @click="confirmSwitch = true">切换账号</button>
+        <YjLogoutDialog v-model:show="confirmSwitch" description="退出本次登录后，可以使用其他账号打开工作空间。" @confirm="$emit('logout')" />
       </template>
       <button v-else-if="phase === 'closing'" type="button" class="secondary" @click="$emit('logout')">重试退出</button>
       <button v-else-if="phase === 'opening'" type="button" class="text-button" @click="$emit('cancel')">取消</button>
@@ -54,9 +60,9 @@ watch(() => props.phase, phase => { if (phase === "login") focusLogin(); }, { fl
       </p>
     </section>
     <footer>
-      <span class="policy-label">隐私政策</span>
+      <span class="policy-label" @pointerdown.left.prevent>隐私政策</span>
       <span class="divider" aria-hidden="true"></span>
-      <span class="policy-label">服务条款</span>
+      <span class="policy-label" @pointerdown.left.prevent>服务条款</span>
     </footer>
   </main>
 </template>
@@ -106,6 +112,8 @@ button:focus-visible { outline: var(--yj-focus-ring-width) solid var(--yj-color-
   color: var(--yj-color-on-brand);
   background: var(--yj-color-brand-primary);
 }
+.login-button { min-height: calc(var(--yj-control-height-md) + 2px); }
+.login-button:disabled, .browser-help .secondary { font-weight: var(--yj-font-weight-regular); }
 .primary:hover:enabled { background: var(--yj-color-brand-hover); }
 .primary:active:enabled { background: var(--yj-color-brand-active); }
 .primary:disabled, .secondary { background: var(--yj-color-control-track); color: var(--yj-color-text-primary); }
@@ -138,7 +146,14 @@ h2 { margin: 0; font-size: var(--yj-font-size-card-title); font-weight: var(--yj
   font-size: var(--yj-font-size-caption);
 }
 .text-button:hover { color: var(--yj-color-text-primary); text-decoration: underline; }
-.policy-label { cursor: default; user-select: none; }
+.policy-label {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .policy-label:hover { color: var(--yj-color-text-primary); text-decoration: underline; cursor: pointer; }
+}
 .cancel { margin-top: var(--yj-space-3); }
 .notice { max-width: 32em; margin: var(--yj-space-4) 0 0; }
 .notice:empty { display: none; }

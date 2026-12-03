@@ -199,7 +199,8 @@ impl ChatRepository {
             None
         };
         let blocks = [DraftContentBlock::Text(input.text.clone())];
-        let admission = self.admit_draft_turn(request_uuid, conversation_id, &blocks, &digest)?;
+        let model_label = model.as_ref().map(|intent| crate::chat::models::profile_id(intent.profile_id));
+        let admission = self.admit_draft_turn(request_uuid, conversation_id, &blocks, &digest, model_label)?;
         let send_id = admission.as_ref().map(|a| a.send_id);
         let tx = sql(self.connection.transaction())?;
         let context = ConversationEnqueueContext {
@@ -291,7 +292,7 @@ impl ChatRepository {
     // Only the billing boundary needs to know the identity. The approved send
     // becomes the native operation ID, including on a follow-up or a cold replay.
     fn admit_draft_turn(
-        &mut self, request: Uuid, session: Option<Uuid>, blocks: &[DraftContentBlock], digest: &str,
+        &mut self, request: Uuid, session: Option<Uuid>, blocks: &[DraftContentBlock], digest: &str, model: Option<&str>,
     ) -> Result<Option<crate::native_auth::personal::Admission>, Error> {
         use crate::native_auth::{personal, NativeAuthError};
         if !personal::requested() { return Ok(None); }
@@ -303,7 +304,7 @@ impl ChatRepository {
         let host = personal::host_instance().ok_or(E::ScopeDenied)?;
         let variant = format!("scheduled-plan-draft-v1/{digest}");
         let intent = self.prepare_personal_intent(request, session, None, blocks, host, Some(&variant)).map_err(chat)?;
-        match tauri::async_runtime::block_on(intent.admit(&auth, ws, request)) {
+        match tauri::async_runtime::block_on(intent.admit(&auth, ws, request, model)) {
             Ok(admission) if admission.may_start() => Ok(Some(admission)),
             Err(NativeAuthError::InsufficientCredits { balance, revision }) => {
                 crate::chat::personal_sends::remember_expert_refusal(ws, request, balance, revision);

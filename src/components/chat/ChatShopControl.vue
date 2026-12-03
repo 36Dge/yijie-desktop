@@ -88,7 +88,7 @@ function navigate(event: KeyboardEvent) {
       <div v-if="state.stage === 'empty'" class="shop-state">
         <span class="shop-state-visual"><YjIcon name="store" size="xl" :stroke-width="1.5" /><span class="shop-state-mini"><YjIcon name="plus" size="xs" :stroke-width="1.5" /></span></span>
         <h3>还没有授权店铺</h3>
-        <p>先将店铺授权给易界，再选择一家店铺，<br />让经营需求有明确的店铺对象。</p>
+        <p>先将店铺授权给易界 AI，再选择一家店铺，<br />让经营需求有明确的店铺对象。</p>
       </div>
 
       <div v-else-if="state.stage === 'authorizing' || state.stage === 'linking'" class="shop-state" role="status" aria-live="polite">

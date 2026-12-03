@@ -25,7 +25,7 @@ import { chatArtifactVideoNativeClient } from "../../api/chat-artifact-video-nat
 import { historyPageToConversationSnapshot } from "../../api/chat-conversation-adapter";
 import type { NativeItem } from "../../api/generated/native-conversation-private.gen";
 import { traceItem } from "../../domain/conversation-activity-fixtures";
-import { runtimePermissionClient } from "../../api/runtime-permission-client";
+import { runtimePermissionClient, type RuntimeApproval } from "../../api/runtime-permission-client";
 import { userInputClient } from "../../api/user-input-client";
 import { CHAT_AUTHORITY_RETRY_KEY } from "../../authorization/chat-authority-recovery";
 import ChatArtifactList from "../../components/chat/ChatArtifactList.vue";
@@ -2772,6 +2772,68 @@ describe("FEAT-126 ChatPage", () => {
       expect(options.map((option) => option.getAttribute("aria-checked"))).toEqual(active ? ["true", "false", "false"] : ["false", "false", "true"]);
       expect(options.map((option) => option.textContent).join(" ")).toContain("帮我批准");
     } finally { wrapper.unmount(); }
+  });
+
+  it.each(["approved", "rejected"] as const)("replaces the composer with the runtime approval footer until %s and restores its draft", async (status) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");
+    vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "ask", busy: false, fullAccessConfirmed: false });
+    const snapshot = vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([]);
+    const request: RuntimeApproval = { id: PROJECT_ID, kind: "command", summary: "git status --short", scope: "/workspace", reason: "允许查看工作区状态吗？", status: "pending" };
+    let confirm!: (receipt: RuntimeApproval) => void;
+    const decide = vi.spyOn(runtimePermissionClient, "decide").mockImplementation(() => new Promise(resolve => { confirm = resolve; }));
+    const { wrapper, store } = await mountPage(`/chat/${SESSION_ID}`, true);
+    await wrapper.get("textarea").setValue("审批之后继续完善的草稿");
+    store.draftAttachments = [READY_ATTACHMENT];
+    snapshot.mockResolvedValue([request]);
+    await vi.advanceTimersByTimeAsync(2500); await flushPromises();
+    const footer = wrapper.get(".chat-workspace__composer");
+    expect(footer.get(".runtime-approvals").isVisible()).toBe(true);
+    expect(footer.findComponent(ChatComposer).exists()).toBe(false);
+    expect(footer.find(".chat-generation-notice").exists()).toBe(false);
+    expect(footer.element.lastElementChild).toBe(footer.get(".runtime-approvals").element);
+    expect(decide).not.toHaveBeenCalled();
+    await footer.get(`button[aria-keyshortcuts="${status === "approved" ? "Enter" : "Escape"}"]`).trigger("click");
+    expect(footer.get(".approval-prompt").attributes("aria-busy")).toBe("true");
+    expect(footer.findComponent(ChatComposer).exists()).toBe(false);
+    expect(decide).toHaveBeenCalledExactlyOnceWith(store.context!.contextId, SESSION_ID, request.id, status === "approved" ? "approve_once" : "reject");
+    snapshot.mockResolvedValue([{ ...request, status }]);
+    confirm({ ...request, status }); await flushPromises();
+    expect(footer.find(".runtime-approvals").exists()).toBe(false);
+    expect(wrapper.get("textarea").element.value).toBe("审批之后继续完善的草稿");
+    expect(footer.getComponent(ChatComposer).props("attachments")).toEqual([READY_ATTACHMENT]);
+    expect(footer.get(".chat-generation-notice").isVisible()).toBe(true);
+  });
+
+  it("keeps the runtime approval footer during disconnects and queued requests without reviving receipts", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");
+    vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "ask", busy: false, fullAccessConfirmed: false });
+    const request: RuntimeApproval = { id: PROJECT_ID, kind: "command", summary: "git status", scope: "", reason: "查看工作区", status: "pending" };
+    const next = { ...request, id: TURN_ID, reason: "查看另一个工作区" };
+    const snapshot = vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([request, next]);
+    const { wrapper, store } = await mountPage(`/chat/${SESSION_ID}`, true);
+    const footer = wrapper.get(".chat-workspace__composer");
+    expect(footer.findComponent(ChatComposer).exists()).toBe(false);
+    snapshot.mockRejectedValue(new Error("temporarily disconnected"));
+    await vi.advanceTimersByTimeAsync(2500); await flushPromises();
+    expect(footer.findComponent(ChatComposer).exists()).toBe(false);
+    expect(footer.get('button[aria-keyshortcuts="Enter"]').attributes("disabled")).toBeDefined();
+    expect(footer.get('[role="alert"]').text()).toContain("暂时无法同步权限或审批");
+    snapshot.mockResolvedValue([{ ...request, status: "approved" }, next]);
+    await footer.get('[role="alert"] button').trigger("click"); await flushPromises();
+    expect(footer.findComponent(ChatComposer).exists()).toBe(false);
+    expect(footer.get(".approval-prompt__question").text()).toBe(next.reason);
+    store.selectedAccessMode = "history-only";
+    await flushPromises();
+    expect(footer.find(".runtime-approvals").exists()).toBe(false);
+    expect(footer.findComponent(ChatComposer).exists()).toBe(true);
+    store.selectedAccessMode = "live";
+    snapshot.mockResolvedValue([{ ...request, status: "approved" }, { ...next, status: "unavailable" },
+      { ...request, id: SESSION_ID, kind: "mcp", mcp: { server: "sorftime", tool: "product_detail", asin: "B07H9PZDQW", marketplace: "US" } }]);
+    await vi.advanceTimersByTimeAsync(2500); await flushPromises();
+    expect(footer.find(".runtime-approvals").exists()).toBe(false);
+    expect(footer.getComponent(ChatComposer).isVisible()).toBe(true);
   });
 
   it.each(["saved", "first-use", "save-failed"] as const)("submits a new full-access chat only with a native confirmation (%s)", async (scenario) => {

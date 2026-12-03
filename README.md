@@ -2,7 +2,7 @@
 
 易界 AI Mac 桌面端使用 Tauri v2、Vue 3、Vite、TypeScript、Pinia、Vue Router、Naive UI 和 pnpm。
 
-**本机日常使用短信登录的账号版。** 打开桌面或个人「应用程序」里的「易界.app」，或在本仓运行 `pnpm client:dev`。运行中的账号窗口支持 Vue、CSS 和可热更新的 TypeScript 修改。原生端或服务端改动在正常退出重开后生效。[日常启动与更新范围](docs/development-client.md)
+**本机日常使用短信登录的账号版。** 打开桌面或个人「应用程序」里的「易界 AI.app」，或在本仓运行 `pnpm client:dev`。运行中的账号窗口支持 Vue、CSS 和可热更新的 TypeScript 修改。原生端或服务端改动在正常退出重开后生效。[日常启动与更新范围](docs/development-client.md)
 
 ## FEAT-173 内置视频
 
@@ -10,7 +10,7 @@
 
 ## 内置生图（FEAT-172）
 
-日常客户端通过「易界.app」或 `pnpm client:dev` 使用应用自带的 `yijie_media.generate_image`。方舟凭据由运营方预置，图片与视频共用同一受管条目；普通用户无需安装 MCP 或输入供应商 Key。显式选择专家后使用其配置的能力，专家不可用或执行失败也保留选择，不调用易界内置能力兜底。结果沿用对话流预览与保存。
+日常客户端通过「易界 AI.app」或 `pnpm client:dev` 使用应用自带的 `yijie_media.generate_image`。方舟凭据由运营方预置，图片与视频共用同一受管条目；普通用户无需安装 MCP 或输入供应商 Key。显式选择专家后使用其配置的能力，专家不可用或执行失败也保留选择，不调用易界内置能力兜底。结果沿用对话流预览与保存。
 
 ## 仓库职责
 

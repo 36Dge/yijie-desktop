@@ -100,7 +100,7 @@ dirty/floating sibling 只能用于本地候选验证，不能作为发布来源
 
 ## 开发与验证
 
-本机日常开发使用桌面或个人「应用程序」中的「易界.app」，终端入口为 `pnpm client:dev`。`pnpm tauri:dev`、`pnpm tauri:demo-fast` 和 `pnpm tauri:login-local` 也启动同一签名账号客户端。业务验证使用账号自己的工作空间。旧 Demo 的聊天与定时记录已封存。
+本机日常开发使用桌面或个人「应用程序」中的「易界 AI.app」，终端入口为 `pnpm client:dev`。`pnpm tauri:dev`、`pnpm tauri:demo-fast` 和 `pnpm tauri:login-local` 也启动同一签名账号客户端。业务验证使用账号自己的工作空间。旧 Demo 的聊天与定时记录已封存。
 
 日常账号窗口复用 Vite 的 Vue、CSS 与前端模块热更新。需要整页刷新的改动只在空闲登录页自动刷新，保留进行中的认证与工作空间。Native、Host、账号服务和启动配置改动通过菜单或 ⌘Q 正常退出重开。Runtime 等预构建依赖按登记的制品核验。打包和专用验收走静态前端。[日常账号客户端](docs/development-client.md)
 

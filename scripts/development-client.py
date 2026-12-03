@@ -37,7 +37,7 @@ def stopped(root):
     rows = subprocess.check_output(["ps", "-axo", "comm="], text=True).splitlines()
     names = {"yijie-desktop", "yijie-agent-host", "yijie-mcp-worker", "yijie-artifact-mcp", "codex"}
     primary.require(not any(Path(row).name in names and str(root.parent) + "/" in row for row in rows),
-                    "请先通过易界菜单或 ⌘Q 正常退出客户端，再运行 pnpm client:dev。")
+                    "请先通过易界 AI 菜单或 ⌘Q 正常退出客户端，再运行 pnpm client:dev。")
 
 
 def check(root=ROOT, home=None):
@@ -182,7 +182,7 @@ def start(bundle_for_ui=False, tool_search_meter=False, document_meter=False, me
     with build_cache.acquire(ROOT, cache):
         command = ["/bin/bash", str(ROOT / "scripts/run-local-demo-fast.sh"), "--development", "--kimi-k31-daily"]
         def pending(_signal, _frame):
-            print("请通过易界菜单或 ⌘Q 正常退出；开发入口不会强制终止客户端或服务。", flush=True)
+            print("请通过易界 AI 菜单或 ⌘Q 正常退出；开发入口不会强制终止客户端或服务。", flush=True)
         previous = {sig: signal.signal(sig, pending) for sig in (signal.SIGINT, signal.SIGTERM)}
         try:
             env["YIJIE_DEVELOPMENT_STARTUP_ID"] = preflight.prepare(ROOT, env, cache)

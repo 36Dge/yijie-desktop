@@ -24,7 +24,7 @@ const sources = computed(() => {
 </script>
 
 <template>
-  <span class="yj-logo" :class="[`yj-logo--${variant}`, `yj-logo--${size}`]" :data-logo-theme="theme" role="img" aria-label="易界">
+  <span class="yj-logo" :class="[`yj-logo--${variant}`, `yj-logo--${size}`]" :data-logo-theme="theme" role="img" aria-label="易界 AI">
     <img class="yj-logo__image yj-logo__image--light" :src="sources.light" alt="" />
     <img class="yj-logo__image yj-logo__image--dark" :src="sources.dark" alt="" />
   </span>

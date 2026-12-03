@@ -238,13 +238,13 @@ impl OperationTransport {
         })
     }
 
-    async fn personal_json(
+    pub(super) async fn personal_json(
         &self,
         method: reqwest::Method,
         path: &str,
         tenant: Option<Uuid>,
         token: &SecretValue,
-        intent: Option<(Uuid, Value)>,
+        body: Option<(Option<Uuid>, Value)>,
     ) -> Result<Value, NativeAuthError> {
         if self.api_origin.as_str() != "https://localhost:19443/" {
             return Err(NativeAuthError::InvalidConfiguration);
@@ -261,40 +261,57 @@ impl OperationTransport {
         if let Some(id) = tenant {
             req = req.header(TENANT_HEADER, id.to_string());
         }
-        if let Some((key, payload)) = intent {
-            req = req
-                .header(IDEMPOTENCY_HEADER, key.to_string())
-                .header(CONTENT_TYPE, "application/json")
-                .body(
-                    serde_json::to_vec(&payload)
-                        .map_err(|_| NativeAuthError::InvalidConfiguration)?,
-                );
+        let mut legacy_admission = None;
+        if let Some((key, mut payload)) = body {
+            if let Some(key) = key {
+                req = req.header(IDEMPOTENCY_HEADER, key.to_string());
+            }
+            req = req.header(CONTENT_TYPE, "application/json");
+            let full = serde_json::to_vec(&payload).map_err(|_| NativeAuthError::InvalidConfiguration)?;
+            if path == "/v1/me/conversation-sends" && payload.as_object_mut().and_then(|p| p.remove("display")).is_some() {
+                let old = serde_json::to_vec(&payload).map_err(|_| NativeAuthError::InvalidConfiguration)?;
+                legacy_admission = req.try_clone().map(|req| req.body(old));
+            }
+            req = req.body(full);
         }
         let mut response = req
             .send()
             .await
             .map_err(|_| NativeAuthError::TransportFailed)?;
+        // The previous account API rejects unknown optional fields before admission.
+        // Reuse the same operation key so a rolling upgrade cannot duplicate a send.
+        if response.status() == reqwest::StatusCode::BAD_REQUEST {
+            if let Some(legacy) = legacy_admission {
+                response = legacy.send().await.map_err(|_| NativeAuthError::TransportFailed)?;
+            }
+        }
         let status = response.status().as_u16();
         if status == 401 {
             return Err(NativeAuthError::SessionExpired);
         }
-        if status == 403 && path.starts_with("/v1/me/credits/postings") {
+        if status == 403 && path.starts_with("/v1/me/credits/") {
             return Err(NativeAuthError::InvalidTenant);
         }
         let admission_conflict = status == 409 && path == "/v1/me/conversation-sends";
-        if !matches!(status, 200 | 201) && !admission_conflict {
+        let claim_conflict = status == 409 && path == "/v1/me/credits/claims";
+        let saved_labels = status == 204 && path == "/v1/me/credits/usage-labels";
+        if !matches!(status, 200 | 201) && !admission_conflict && !claim_conflict && !saved_labels {
             return Err(NativeAuthError::ResponseRejected);
         }
         if header_value(&response, CACHE_CONTROL)?.as_deref() != Some("no-store") {
             return Err(NativeAuthError::ResponseRejected);
         }
+        if saved_labels {
+            return Ok(Value::Null);
+        }
+        let limit = if path.starts_with("/v1/me/credits/usage?") { 256 * 1024 } else { 16384 };
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
             .map_err(|_| NativeAuthError::TransportFailed)?
         {
-            if body.len() + chunk.len() > 16384 {
+            if body.len() + chunk.len() > limit {
                 return Err(NativeAuthError::ResponseRejected);
             }
             body.extend_from_slice(&chunk);
@@ -303,6 +320,14 @@ impl OperationTransport {
             serde_json::from_slice(&body).map_err(|_| NativeAuthError::ResponseRejected)?;
         if admission_conflict {
             return Err(super::personal::admission_error(&value));
+        }
+        if claim_conflict {
+            return Err(match value.get("code").and_then(Value::as_str) {
+                Some("balance_not_eligible") => NativeAuthError::CreditClaimIneligible,
+                Some("claim_limit_reached") => NativeAuthError::CreditClaimLimitReached,
+                Some("claim_snapshot_changed" | "idempotency_conflict") => NativeAuthError::CreditClaimChanged,
+                _ => NativeAuthError::ResponseRejected,
+            });
         }
         Ok(value)
     }
@@ -339,7 +364,7 @@ impl OperationTransport {
                 "/v1/me/conversation-sends",
                 Some(tenant),
                 token,
-                Some((key, intent)),
+                Some((Some(key), intent)),
             )
             .await?;
         super::personal::Admission::from_response(result)

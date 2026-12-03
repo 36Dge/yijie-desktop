@@ -5,12 +5,13 @@ import Foundation
 // quit request; no signals, forceTerminate, shell interpolation or AppleScript.
 final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let config = Bundle.main.infoDictionary!
+    var productName: String { config["CFBundleName"] as! String }
     var root: URL { URL(fileURLWithPath: config["YijieProjectRoot"] as! String) }
     var native: NSRunningApplication? {
         let builds = root.appendingPathComponent(".local/feat179/signed").standardizedFileURL
         return NSRunningApplication.runningApplications(withBundleIdentifier: "ai.yijie.feat178.desktop").first { instance in
             guard let bundle = instance.bundleURL?.standardizedFileURL,
-                  bundle.lastPathComponent == "易界账号验证.app",
+                  bundle.lastPathComponent == "\(productName).app",
                   instance.executableURL?.standardizedFileURL == bundle.appendingPathComponent("Contents/MacOS/yijie-desktop").standardizedFileURL
             else { return false }
             let generation = bundle.deletingLastPathComponent()
@@ -36,15 +37,15 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ProcessInfo.processInfo.disableSuddenTermination()
-        ProcessInfo.processInfo.disableAutomaticTermination("易界及其本地服务需要正常退出")
+        ProcessInfo.processInfo.disableAutomaticTermination("\(productName) 及其本地服务需要正常退出")
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开易界", action: #selector(showClient), keyEquivalent: "")
+        menu.addItem(withTitle: "打开\(productName)", action: #selector(showClient), keyEquivalent: "")
         menu.addItem(withTitle: "查看启动日志", action: #selector(showLog), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle: "退出易界", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "退出\(productName)", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.title = "易界"
+        statusItem.button?.title = productName
         statusItem.menu = menu
         let main = NSMenu()
         let mainItem = NSMenuItem()
@@ -52,10 +53,10 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
         main.addItem(mainItem)
         NSApp.mainMenu = main
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "易界"
+        window.title = productName
         window.isReleasedWhenClosed = false
         window.delegate = self
-        label = NSTextField(wrappingLabelWithString: "正在启动易界…")
+        label = NSTextField(wrappingLabelWithString: "正在启动\(productName)…")
         label.font = .systemFont(ofSize: 15)
         label.frame = NSRect(x: 58, y: 50, width: 346, height: 60)
         spinner = NSProgressIndicator(frame: NSRect(x: 22, y: 71, width: 22, height: 22))
@@ -91,7 +92,7 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
             options.activates = false
             NSWorkspace.shared.openApplication(at: docker, configuration: options) { _, error in
                 DispatchQueue.main.async {
-                    if error != nil { self.fail("Docker 未能启动，请正常打开 Docker 后再点击易界。") }
+                    if error != nil { self.fail("Docker 未能启动，请正常打开 Docker 后再点击\(self.productName)。") }
                     else { self.waitForDocker() }
                 }
             }
@@ -116,8 +117,8 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
             } while !ready && Date() < deadline
             DispatchQueue.main.async {
                 if self.stopRequested { self.finish(); return }
-                guard ready else { self.fail("Docker 尚未就绪，请查看 Docker 状态后重新打开易界。"); return }
-                self.label.stringValue = "正在准备账号服务并构建易界…"
+                guard ready else { self.fail("Docker 尚未就绪，请查看 Docker 状态后重新打开\(self.productName)。"); return }
+                self.label.stringValue = "正在准备账号服务并构建\(self.productName)…"
                 self.runPython(script: self.root.appendingPathComponent("scripts/development-client.py"), arguments: ["start"]) { code in
                     self.starting = false
                     if code == 0 { self.finish() }
@@ -165,7 +166,7 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
             }
             if stopRequested && requestedPID != app.processIdentifier {
                 requestedPID = app.processIdentifier
-                if !app.terminate() { fail("易界暂时不能退出，请在客户端中正常退出。") }
+                if !app.terminate() { fail("\(productName) 暂时不能退出，请在客户端中正常退出。") }
             }
         } else if seenNative && process == nil && !stopping && !done {
             // An attached terminal client has its own parent. Wait for all of its
@@ -219,7 +220,7 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if done { return .terminateNow }
         stopRequested = true
-        status("正在正常退出易界并结束本地服务…")
+        status("正在正常退出\(productName) 并结束本地服务…")
         if !seenNative && starting {
             // Cancel logout instead of letting macOS time out and interrupt a build.
             label.stringValue = "正在完成启动；完成后将正常退出。请稍后再重启电脑。"

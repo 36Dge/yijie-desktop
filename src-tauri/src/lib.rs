@@ -325,6 +325,10 @@ pub fn run() {
     });
     let builder = builder.setup(move |app| {
         #[cfg(target_os = "macos")]
+        if native_auth::personal::requested() {
+            native_auth::browser_return::register_account_bundle();
+        }
+        #[cfg(target_os = "macos")]
         if let Some(window) = app.get_window("main") {
             window_chrome::apply(&window);
         }
@@ -495,6 +499,8 @@ pub fn run() {
         chat::personal_sends::personal_take_expert_refusal,
         personal_account::personal_read_balance,
         personal_account::personal_read_credit_history,
+        personal_account::personal_read_credit_overview,
+        personal_account::personal_claim_credits,
         personal_migration::personal_read_transfer_preview,
         personal_migration::personal_acknowledge_transfer_preview,
         personal_migration::personal_transfer_decision,
@@ -713,7 +719,8 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if matches!(&event, tauri::RunEvent::Opened { urls }
-                if urls.iter().any(|url| url.as_str() == "yijie://connectors/return"))
+                if urls.iter().any(|url| url.as_str() == "yijie://connectors/return"
+                    || (native_auth::personal::requested() && url.as_str() == native_auth::browser_return::APP_URL)))
             {
                 // Restore the window without forwarding the link to the renderer.
                 if let Some(window) = app.get_window("main") {

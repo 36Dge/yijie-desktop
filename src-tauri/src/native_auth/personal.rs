@@ -6,6 +6,10 @@ use std::sync::LazyLock;
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
+#[path = "personal_usage.rs"]
+mod usage;
+pub(crate) use usage::UsageQuery;
+
 static FRESH: AtomicBool = AtomicBool::new(false);
 static GENERATION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 static TRANSITION: Mutex<()> = Mutex::const_new(());
@@ -259,7 +263,7 @@ impl NativeAuthRuntime {
             cancellation
         };
         let epoch = *cancellation.borrow();
-        let perform = async {
+        let wait_for_browser = async {
             let callback = LoopbackCallback::bind().await?;
             let attempt = service.oidc.begin_login(callback.redirect_uri()).await?;
             let code = {
@@ -276,21 +280,31 @@ impl NativeAuthRuntime {
                     }
                 }
             };
-            service.oidc.exchange_login(attempt, code.code).await
+            Ok::<_, NativeAuthError>((attempt, code))
         };
-        let (tokens, nickname) = tokio::select! {
+        let (attempt, callback) = tokio::select! {
             biased;
             _=cancellation.changed()=>return Err(NativeAuthError::CallbackRejected),
-            value=perform=>value?,
+            value=wait_for_browser=>value,
+        }?;
+        let login = async {
+            let (tokens, nickname) = tokio::select! {
+                biased;
+                _ = cancellation.changed() => return Err(NativeAuthError::CallbackRejected),
+                result = service.oidc.exchange_login(attempt, callback.code) => result?,
+            };
+            let _transition = TRANSITION.lock().await;
+            if *GENERATION.borrow() != epoch {
+                service.oidc.revoke(&tokens.refresh_token).await;
+                return Err(NativeAuthError::CallbackRejected);
+            }
+            service.install_issued_tokens(tokens).await?;
+            FRESH.store(true, Ordering::Release);
+            Ok(nickname)
         };
-        let _transition = TRANSITION.lock().await;
-        if *GENERATION.borrow() != epoch {
-            service.oidc.revoke(&tokens.refresh_token).await;
-            return Err(NativeAuthError::CallbackRejected);
-        }
-        service.install_issued_tokens(tokens).await?;
-        FRESH.store(true, Ordering::Release);
-        Ok(nickname)
+        let result = login.await;
+        callback.reply.complete_personal(result.is_ok()).await;
+        result
     }
     pub(crate) async fn personal_cancel(&self) -> Result<(), NativeAuthError> {
         self.personal_service()?;

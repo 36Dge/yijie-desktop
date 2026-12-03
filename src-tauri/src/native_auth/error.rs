@@ -17,6 +17,9 @@ pub enum NativeAuthError {
     TransportFailed,
     ResponseRejected,
     InsufficientCredits { balance: i64, revision: i64 },
+    CreditClaimIneligible,
+    CreditClaimLimitReached,
+    CreditClaimChanged,
 }
 
 impl NativeAuthError {
@@ -36,6 +39,9 @@ impl NativeAuthError {
             Self::TransportFailed => "native_auth_transport_failed",
             Self::ResponseRejected => "native_auth_response_rejected",
             Self::InsufficientCredits { .. } => "insufficient_credits",
+            Self::CreditClaimIneligible => "balance_not_eligible",
+            Self::CreditClaimLimitReached => "claim_limit_reached",
+            Self::CreditClaimChanged => "claim_snapshot_changed",
         }
     }
 
@@ -55,6 +61,9 @@ impl NativeAuthError {
             Self::TransportFailed => "The requested operation could not be completed.",
             Self::ResponseRejected => "The service response was rejected.",
             Self::InsufficientCredits { .. } => "The account has insufficient credits.",
+            Self::CreditClaimIneligible => "The balance must be below the credit claim threshold.",
+            Self::CreditClaimLimitReached => "The lifetime credit claim limit has been reached.",
+            Self::CreditClaimChanged => "Refresh the account before confirming a new claim.",
         }
     }
 }

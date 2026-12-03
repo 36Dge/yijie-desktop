@@ -190,7 +190,7 @@ fn open_html_window(
         return Err(ArtifactNativeCode::LimitExceeded);
     }
     let window = tauri::window::WindowBuilder::new(app, label)
-        .title("HTML 预览 · 易界")
+        .title("HTML 预览 · 易界 AI")
         .inner_size(1000., 720.)
         .min_inner_size(640., 480.)
         .visible(false)

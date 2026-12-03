@@ -1,3 +1,4 @@
+pub(crate) mod browser_return;
 mod config;
 mod error;
 mod keychain;

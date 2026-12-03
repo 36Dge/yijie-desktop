@@ -21,12 +21,12 @@ const showText = computed(() => props.variant === "horizontal");
   <span
     class="yj-logo"
     :class="[`yj-logo--${props.variant}`, `yj-logo--${props.size}`]"
-    aria-label="易界"
+    aria-label="易界 AI"
     role="img"
   >
     <img class="yj-logo__mark yj-logo__mark--light" :src="logoMarkUrl" alt="" />
     <img class="yj-logo__mark yj-logo__mark--dark" :src="logoMarkDarkUrl" alt="" />
-    <span v-if="showText" class="yj-logo__text" aria-hidden="true">易界</span>
+    <span v-if="showText" class="yj-logo__text" aria-hidden="true">易界 AI</span>
   </span>
 </template>
 

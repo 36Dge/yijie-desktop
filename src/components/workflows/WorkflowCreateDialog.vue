@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { NButton, NCard, NInput, NModal, type InputInst } from "naive-ui";
+import { inputFocusBorder } from "../../design/theme/field-borders";
 import type { WorkflowSchemas } from "../../api/workflow-native-client";
 import YjIcon from "../yijie/YjIcon.vue";
 
@@ -44,7 +45,8 @@ function submit() {
       <div class="workflow-create-dialog__symbol" aria-hidden="true"><YjIcon name="workflow" size="lg" /></div>
       <div class="workflow-create-dialog__field">
         <label for="workflow-create-name">工作流名称 <span class="workflow-create-dialog__required" aria-hidden="true">*</span></label>
-        <NInput ref="nameInput" v-model:value="name" placeholder="请输入工作流名称" :disabled="locked" :status="nameTouched && nameError ? 'error' : undefined"
+        <NInput ref="nameInput" v-model:value="name" placeholder="请输入工作流名称" :disabled="locked" :theme-overrides="inputFocusBorder"
+          :status="nameTouched && nameError ? 'error' : undefined"
           :input-props="{ id: 'workflow-create-name', 'aria-required': 'true', 'aria-invalid': nameTouched && !!nameError, 'aria-describedby': 'workflow-create-name-hint' }"
           @blur="nameTouched = true">
           <template #suffix><span class="workflow-create-dialog__count">{{ count(name) }}/30</span></template>
@@ -53,7 +55,7 @@ function submit() {
       </div>
       <div class="workflow-create-dialog__field">
         <label for="workflow-create-description">工作流描述 <span class="workflow-create-dialog__required" aria-hidden="true">*</span></label>
-        <NInput v-model:value="description" type="textarea" placeholder="请描述这个工作流的用途与使用场景" :disabled="locked"
+        <NInput v-model:value="description" type="textarea" placeholder="请描述这个工作流的用途与使用场景" :disabled="locked" :theme-overrides="inputFocusBorder"
           :autosize="{ minRows: 4, maxRows: 6 }" :status="descriptionTouched && descriptionError ? 'error' : undefined"
           :input-props="{ id: 'workflow-create-description', 'aria-required': 'true', 'aria-invalid': descriptionTouched && !!descriptionError, 'aria-describedby': 'workflow-create-description-hint workflow-create-description-count' }"
           @blur="descriptionTouched = true" />

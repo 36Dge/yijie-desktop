@@ -14,6 +14,14 @@ struct Target {
     directory: PathBuf,
     managed_resource: Option<String>,
 }
+
+fn run_model(plan: &PlanView) -> Result<Option<crate::chat::models_generated::ProfileId>, Error> {
+    let profile = plan.definition.model_profile.or_else(|| {
+        crate::chat::models::v2_enabled().then_some(PlanDefinitionModelProfile::MinimaxM3HighV1)
+    });
+    profile.map(|p| serde_json::to_value(p).and_then(serde_json::from_value))
+        .transpose().map_err(|_| Error::FormatUnsupported)
+}
 fn chat_error(e: ChatError) -> Error {
     match e {
         ChatError::InvalidInput => Error::InvalidInput,
@@ -207,7 +215,8 @@ impl ChatRepository {
             let blocks = [DraftContentBlock::Text(p.definition.content.clone())];
             let binding = trigger.hash(grant_id, revision, request)?;
             Some(
-                self.admit_personal_schedule(&p.plan_id, op, session, project, &blocks, &binding)
+                self.admit_personal_schedule(&p.plan_id, op, session, project, &blocks, &binding,
+                    run_model(&p)?.map(crate::chat::models::profile_id))
                     .map_err(chat_error)?,
             )
         } else {
@@ -394,13 +403,7 @@ impl ChatRepository {
             crate::chat::personal_sends::bind_admitted_turn(&tx, binding, admission)
                 .map_err(chat_error)?;
         }
-        if let Some(profile) = p.definition.model_profile.or_else(|| {
-            crate::chat::models::v2_enabled().then_some(PlanDefinitionModelProfile::MinimaxM3HighV1)
-        }) {
-            let profile_id = serde_json::from_value(
-                serde_json::to_value(profile).map_err(|_| Error::FormatUnsupported)?,
-            )
-            .map_err(|_| Error::FormatUnsupported)?;
+        if let Some(profile_id) = run_model(&p)? {
             let revision: i64 = if create.is_some() {
                 0
             } else {

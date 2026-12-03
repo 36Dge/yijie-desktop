@@ -1,128 +1,224 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { NButton, NButtonGroup, NModal } from "naive-ui";
-import { readPostings, readPricingLines, type CreditBook, type Posting, type PricingLine } from "../../api/personal-credit-history";
+import { ref, shallowRef, useId, watch } from "vue";
+import { NButton, NModal } from "naive-ui";
+import { readCreditOverview, readCreditUsage, type CreditOverview, type UsagePage } from "../../api/personal-credit-history";
 import { formatCredits } from "../../api/turn-credits";
+import { answerModelBadge } from "../../domain/chat-answer-actions";
+import { formatUsageTime, usageDateRange, type UsageDateRange } from "../../domain/credit-usage";
+import YjCreditDateFilter from "./YjCreditDateFilter.vue";
+import YjCreditOverview from "./YjCreditOverview.vue";
+import YjCreditPagination from "./YjCreditPagination.vue";
+import YjIcon from "./YjIcon.vue";
+import YjTabs from "./YjTabs.vue";
 
 const show = defineModel<boolean>("show", { required: true });
-const props = defineProps<{ observeFirst?: boolean }>();
-const emit = defineEmits<{ closed: []; visible: [posting: Posting] }>();
-const entryList = ref<HTMLElement | null>(null);
-const book = ref<CreditBook>("account");
-const entries = ref<Posting[]>([]);
-const selected = ref<Posting | null>(null);
-const lines = ref<PricingLine[]>([]);
-const more = ref<string>();
-const moreLines = ref<string>();
-const coverage = ref("");
+const emit = defineEmits<{ closed: [] }>();
+const tabs = [{ key: "overview", label: "积分概览" }, { key: "usage", label: "消耗明细" }];
+const panelId = useId();
+const tab = ref("overview");
+const range = ref<UsageDateRange | null>(usageDateRange(7));
+const rows = shallowRef<UsagePage["items"]>([]);
+const overview = shallowRef<CreditOverview | null>(null);
+const total = ref<number | null>(null);
+let revision: number | undefined;
+const page = ref(1);
+const pageSize = ref(10);
+const scroller = ref<HTMLElement>();
 const busy = ref(false);
+const retry = ref(0);
 const error = ref("");
-let generation = 0;
-async function observeVisible() {
-  if (!props.observeFirst || !show.value || selected.value || !entries.value.length) return;
-  await nextTick();
-  const row = entryList.value?.querySelector<HTMLElement>(".posting");
-  if (row?.isConnected && row.getBoundingClientRect().width > 0 && row.dataset.postingId === entries.value[0]?.posting_id) {
-    emit("visible", entries.value[0]!);
-  }
-}
-const labels: Record<Posting["kind"], string> = {
-  initial_grant: "期初入账", signup_award: "首次开户奖励", turn_charge: "任务费用",
-  adjustment: "费用调整", migration_transfer: "Demo 净余额转入", other: "积分变动",
-};
-function label(item: Posting) { return Object.prototype.hasOwnProperty.call(labels, item.kind) ? labels[item.kind] : labels.other; }
-function signed(amount: number) { return (amount > 0 ? "+" : "") + formatCredits(amount); }
 
-async function load() {
-  if (busy.value || !show.value) return;
-  const epoch = generation;
-  busy.value = true;
-  error.value = "";
-  try {
-    if (selected.value) {
-      const page = await readPricingLines(selected.value.posting_id, moreLines.value);
-      if (epoch !== generation) return;
-      lines.value.push(...page.items);
-      coverage.value = page.coverage;
-      moreLines.value = page.next_cursor;
-    } else {
-      const page = await readPostings(book.value, more.value);
-      if (epoch !== generation) return;
-      entries.value.push(...page.items);
-      more.value = page.next_cursor;
-      void observeVisible();
-    }
-  } catch (e) {
-    if (epoch === generation) {
-      const code = typeof e === "object" && e && "code" in e ? e.code : "";
-      error.value = code === "native_auth_session_expired" ? "登录已过期，请重新登录。" :
-        code === "native_auth_tenant_invalid" ? "当前账号无权查看这份明细。" : "积分明细暂时无法读取。";
-    }
-  } finally {
-    if (epoch === generation) busy.value = false;
+function readError(cause: unknown, subject: string) {
+  const code = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+  if (code === "native_auth_session_expired") return "登录已过期，请重新登录。";
+  if (code === "native_auth_tenant_invalid") return `当前账号无权查看${subject}。`;
+  return `${subject}暂时无法读取。`;
+}
+
+function modelLabel(model?: string) {
+  if (!model) return "—";
+  const badge = answerModelBadge(model);
+  return badge.icon === "assistant" ? model : badge.label;
+}
+
+watch(show, open => {
+  if (open) {
+    tab.value = "overview";
+    range.value = usageDateRange(7);
+    pageSize.value = 10;
   }
-}
-function resetRequest() { generation++; busy.value = false; error.value = ""; }
-function selectBook(value: CreditBook) {
-  resetRequest(); book.value = value; entries.value = []; selected.value = null; more.value = undefined;
-  void load();
-}
-function selectEntry(item: Posting) {
-  resetRequest(); selected.value = item; lines.value = []; coverage.value = ""; moreLines.value = undefined;
-  void load();
-}
-function back() { resetRequest(); selected.value = null; lines.value = []; }
-watch(show, active => {
-  if (active) selectBook("account");
-  else { back(); entries.value = []; more.value = undefined; }
 }, { immediate: true });
-onBeforeUnmount(resetRequest);
+
+watch([show, tab, range, pageSize], () => {
+  revision = undefined;
+  total.value = null;
+  page.value = 1;
+});
+
+watch([show, tab, range, page, pageSize, retry], async ([open, section, dates, currentPage, size], _, onCleanup) => {
+  rows.value = [];
+  overview.value = null;
+  error.value = "";
+  busy.value = false;
+  if (!open) return;
+  let current = true;
+  onCleanup(() => { current = false; });
+  busy.value = true;
+  try {
+    if (section === "overview") {
+      const result = await readCreditOverview();
+      if (current) overview.value = result;
+      return;
+    }
+    const result = await readCreditUsage(dates, currentPage, size, revision);
+    if (current) {
+      rows.value = result.items;
+      total.value = result.total;
+      revision = result.revision;
+    }
+  } catch (cause) {
+    if (current) error.value = readError(cause, section === "overview" ? "积分概览" : "消耗明细");
+  } finally {
+    if (current) busy.value = false;
+  }
+}, { immediate: true });
+
+watch([page, pageSize, range], () => {
+  if (scroller.value) scroller.value.scrollTop = 0;
+}, { flush: "post" });
 </script>
+
 <template>
-  <NModal v-model:show="show" preset="card" title="积分明细" class="credit-history-dialog" :closable="true" @after-enter="observeVisible" @after-leave="emit('closed')">
-    <div class="history-content">
-      <template v-if="!selected">
-        <NButtonGroup aria-label="选择账本">
-          <NButton :aria-pressed="book === 'account'" :type="book === 'account' ? 'primary' : 'default'" @click="selectBook('account')">个人账本</NButton>
-          <NButton :aria-pressed="book === 'imported'" :type="book === 'imported' ? 'primary' : 'default'" @click="selectBook('imported')">迁入前流水</NButton>
-        </NButtonGroup>
-        <p v-if="book === 'imported'">原账流水用于对账，可用余额以个人账本为准。</p>
-        <ul v-if="entries.length" ref="entryList">
-          <li v-for="item in entries" :key="item.posting_id"><button type="button" class="posting" :data-posting-id="item.posting_id" @click="selectEntry(item)">
-            <span>{{ label(item) }}<small>流水 {{ item.revision }}</small></span><strong>{{ signed(item.delta_hundredths) }}</strong>
-          </button></li>
-        </ul>
-        <p v-else-if="!busy && !error" role="status">{{ book === 'imported' ? '暂无迁入前流水。' : '暂无积分流水。' }}</p>
-      </template>
-      <template v-else>
-        <NButton size="small" @click="back">返回流水</NButton>
-        <h3>{{ label(selected) }} · {{ signed(selected.delta_hundredths) }}</h3>
-        <p v-if="coverage === 'partial'">原始记录仅能核对部分计价依据。</p>
-        <p v-if="coverage === 'unrecorded'">原始账本未记录可对应到这笔流水的计价明细。</p>
-        <p v-if="coverage === 'complete' && !lines.length">该笔流水没有用量计价项。</p>
-        <ul v-if="lines.length">
-          <li v-for="(line, i) in lines" :key="i" class="price">
-            <strong>{{ line.meter }}</strong>
-            <span>用量 {{ line.quantity.toLocaleString('zh-CN') }} · 单价 {{ line.unit_nano_cny / 1e9 }} 元</span>
-            <small>{{ line.tariff }} · {{ line.basis }}</small>
-          </li>
-        </ul>
-      </template>
-      <p v-if="busy" role="status">正在读取…</p>
-      <p v-if="error" role="alert">{{ error }} <NButton size="small" @click="load">重试</NButton></p>
-      <NButton v-if="!busy && !error && (selected ? moreLines : more)" @click="load">加载更多</NButton>
+  <NModal v-model:show="show" transform-origin="center" @after-leave="emit('closed')">
+    <!-- The modal focus trap locates its content by the root div. -->
+    <div class="credit-history-dialog" role="dialog" aria-modal="true" :aria-labelledby="panelId + '-title'" tabindex="-1">
+      <header class="history-heading">
+        <div class="history-heading__mark"><YjIcon name="creditBalance" size="md" /></div>
+        <h2 :id="panelId + '-title'">积分明细</h2>
+        <button type="button" class="history-close" aria-label="关闭积分明细" @click="show = false">
+          <YjIcon name="dismiss" size="sm" />
+        </button>
+      </header>
+      <div class="history-toolbar">
+        <YjTabs v-model="tab" :items="tabs" variant="segment" aria-label="积分视图" :panel-id="panelId" />
+        <YjCreditDateFilter v-if="tab === 'usage'" v-model="range" />
+      </div>
+      <div :id="panelId" class="history-panel" role="tabpanel" :aria-labelledby="panelId + '-tab-' + tab">
+        <YjCreditOverview v-if="tab === 'overview'" :overview="overview" :busy="busy" :error="error" @retry="retry++" />
+        <template v-else>
+          <div ref="scroller" class="history-scroll" :aria-busy="busy">
+            <table aria-label="积分消耗明细">
+              <colgroup><col class="time-col" /><col class="amount-col" /><col class="model-col" /><col /></colgroup>
+              <thead>
+                <tr><th scope="col">时间</th><th scope="col" class="amount">积分消耗</th><th scope="col">模型</th><th scope="col">请求</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in rows" :key="row.posting_id">
+                  <td class="time"><time v-if="row.occurred_at" :datetime="row.occurred_at">{{ formatUsageTime(row.occurred_at) }}</time><span v-else>时间未记录</span></td>
+                  <td class="amount">{{ formatCredits(row.points_hundredths) }}</td>
+                  <td>{{ modelLabel(row.model) }}</td>
+                  <td>{{ row.task_title || '任务标题未记录' }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="busy" class="history-placeholder" role="status">正在读取消耗明细…</div>
+            <div v-else-if="error" class="history-placeholder" role="alert">
+              <p>{{ error }}</p><NButton size="small" @click="retry++">重试</NButton>
+            </div>
+            <div v-else-if="!rows.length" class="history-placeholder" role="status">所选日期内暂无积分消耗</div>
+          </div>
+          <YjCreditPagination v-if="total !== null && !error" v-model:page="page" v-model:page-size="pageSize" :total="total" />
+        </template>
+      </div>
     </div>
   </NModal>
 </template>
+
 <style scoped>
-:global(.credit-history-dialog) { width: min(32rem, calc(100vw - var(--yj-space-8))); max-height: 80vh; overflow: auto; }
-.history-content { display: grid; gap: var(--yj-space-3); justify-items: start; }
-.history-content p,.history-content h3,.history-content ul { margin: 0; }
-.history-content p,.history-content small { color: var(--yj-color-text-secondary); }
-.history-content ul { width: 100%; list-style: none; padding: 0; }
-.history-content li + li { border-top: var(--yj-border-width) solid var(--yj-color-settings-divider); }
-.posting { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: var(--yj-space-3); border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
-.posting:hover,.posting:focus-visible { background: var(--yj-color-control-hover); }
-.posting small,.price span,.price small { display: block; }
-.price { padding: var(--yj-space-3); overflow-wrap: anywhere; }
+.credit-history-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(58rem, calc(var(--yj-ui-viewport-width, 100vw) - var(--yj-space-8)));
+  height: min(40rem, calc(var(--yj-ui-viewport-height, 100vh) - var(--yj-space-8)));
+  box-sizing: border-box;
+  padding: var(--yj-space-6) var(--yj-space-8);
+  border: var(--yj-border-width) solid var(--yj-color-border-subtle);
+  border-radius: var(--yj-radius-xl);
+  background: var(--yj-color-bg-elevated);
+  color: var(--yj-color-text-primary);
+  box-shadow: var(--yj-shadow-modal);
+  font-size: var(--yj-font-size-body);
+}
+.history-heading, .history-toolbar { display: flex; align-items: center; }
+.history-heading { gap: var(--yj-space-3); }
+.history-heading__mark {
+  display: grid;
+  place-items: center;
+  width: var(--yj-control-height-md);
+  height: var(--yj-control-height-md);
+  border-radius: var(--yj-radius-lg);
+  background: var(--yj-color-brand-primary);
+  color: var(--yj-color-on-brand);
+}
+.history-heading h2 { margin: 0; font-size: var(--yj-font-size-section-title); font-weight: var(--yj-font-weight-semibold); }
+.history-close {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  margin-inline-start: auto;
+  width: var(--yj-control-height-sm);
+  height: var(--yj-control-height-sm);
+  border-radius: var(--yj-radius-md);
+}
+.history-close:hover { background: var(--yj-color-control-hover); }
+.history-heading__mark :deep(.yj-icon) { color: inherit; }
+.history-close:focus-visible {
+  outline: var(--yj-focus-ring-width) solid var(--yj-color-focus-ring);
+  outline-offset: var(--yj-border-width);
+}
+.history-toolbar { flex-wrap: wrap; justify-content: space-between; gap: var(--yj-space-3); padding-block: var(--yj-space-6); }
+.history-panel, .history-scroll { min-height: 0; }
+.history-panel { display: flex; flex: 1; flex-direction: column; }
+.history-scroll { flex: 1; overflow: auto; }
+table { width: 100%; min-width: 34rem; table-layout: fixed; border-spacing: 0; text-align: start; }
+.time-col { width: 25%; }
+.amount-col { width: 15%; }
+.model-col { width: 22%; }
+th, td {
+  padding: var(--yj-space-4) var(--yj-space-3);
+  border-bottom: var(--yj-border-width) solid var(--yj-color-border-subtle);
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+th {
+  position: sticky;
+  top: 0;
+  padding-block: var(--yj-space-3);
+  background: var(--yj-color-bg-nav);
+  color: var(--yj-color-text-secondary);
+  font-size: var(--yj-font-size-settings-status);
+  font-weight: var(--yj-font-weight-medium);
+  text-align: start;
+}
+th:first-child { border-start-start-radius: var(--yj-radius-md); }
+th:last-child { border-start-end-radius: var(--yj-radius-md); }
+.amount { padding-inline-end: var(--yj-space-6); text-align: end; font-variant-numeric: tabular-nums; }
+td.amount { font-weight: var(--yj-font-weight-semibold); }
+.time { font-variant-numeric: tabular-nums; }
+.history-placeholder {
+  display: grid;
+  flex: 1;
+  min-height: min(12rem, 24vh);
+  place-content: center;
+  justify-items: center;
+  gap: var(--yj-space-3);
+  color: var(--yj-color-text-secondary);
+  text-align: center;
+}
+.history-placeholder p { margin: 0; }
 </style>

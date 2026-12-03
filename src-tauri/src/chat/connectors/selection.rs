@@ -803,7 +803,8 @@ pub(crate) async fn chat_expert_submit_v1(
                 })
                 .await
                 .map_err(expert_submission_error)?;
-            match intent.admit(&auth, ws, op).await {
+            let model = models::profile_id(request.payload.submission.intent.profile_id);
+            match intent.admit(&auth, ws, op, Some(model)).await {
                 Ok(receipt) if receipt.may_start() => Some(receipt),
                 Err(crate::native_auth::NativeAuthError::InsufficientCredits {
                     balance,
@@ -1001,7 +1002,8 @@ pub(crate) async fn chat_market_submit_v1(
                 repo.prepare_personal_intent(op,payload.session_id.as_deref().map(id).transpose()?,
                     payload.project_id.as_deref().map(id).transpose()?,&blocks(&payload)?,instance,Some(&variant))
             }).await.map_err(|_|wire::ErrorCode::InvalidRequest)?;
-            match intent.admit(&auth,ws,op).await {
+            let model = models::profile_id(request.payload.intent.profile_id);
+            match intent.admit(&auth,ws,op,Some(model)).await {
                 Ok(v) if v.may_start()=>Some(v),
                 Err(crate::native_auth::NativeAuthError::InsufficientCredits{balance,revision})=>{
                     crate::chat::personal_sends::remember_expert_refusal(ws,id(&request.request_id).map_err(|_|wire::ErrorCode::InvalidRequest)?,balance,revision);

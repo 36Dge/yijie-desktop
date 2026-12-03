@@ -303,7 +303,7 @@ function inspect(selection: ChartInspection): void {
       <StoreDashboardCard
         class="aiops-capabilities"
         title="运营能力覆盖"
-        subtitle="把重复工作交给易界，保留人的判断"
+        subtitle="把重复工作交给易界 AI，保留人的判断"
       >
         <StoreOperationsChart
           kind="coverage"

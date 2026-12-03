@@ -169,7 +169,7 @@ async function main() {
 }
 
 if (fileURLToPath(import.meta.url) === path.resolve(process.argv[1] ?? "")) {
-  const pending = () => process.stderr.write("Quit 易界 normally; the development runner does not forward termination signals.\n");
+  const pending = () => process.stderr.write("Quit 易界 AI normally; the development runner does not forward termination signals.\n");
   process.on("SIGINT", pending);
   process.on("SIGTERM", pending);
   main().catch(error => { process.stderr.write(`Development App: ${error.message}\n`); process.exitCode = 1; });

@@ -11,7 +11,7 @@ const props = withDefaults(defineProps<{
   ariaLabel?: string;
   "aria-label"?: string;
   panelId?: string;
-  variant?: "pill" | "line";
+  variant?: "pill" | "line" | "segment";
 }>(), { variant: "pill" });
 
 const emit = defineEmits<{
@@ -142,6 +142,28 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   font-size: var(--yj-font-size-caption);
   font-weight: var(--yj-font-weight-regular);
   font-variant-numeric: tabular-nums;
+}
+
+.yj-tabs--segment {
+  flex-wrap: nowrap;
+  gap: var(--yj-space-1);
+  padding: var(--yj-space-1);
+  border-radius: var(--yj-radius-lg);
+  background: var(--yj-color-bg-composer-tray);
+}
+.yj-tabs--segment .yj-tabs__tab {
+  padding-inline: var(--yj-space-4);
+  border: 0;
+  background: transparent;
+  color: var(--yj-color-text-secondary);
+}
+.yj-tabs--segment .yj-tabs__tab:hover {
+  color: var(--yj-color-text-primary);
+  background: var(--yj-color-control-hover);
+}
+.yj-tabs--segment .yj-tabs__tab--selected {
+  color: var(--yj-color-text-primary);
+  background: var(--yj-color-bg-card);
 }
 
 .yj-tabs--line {

@@ -1,6 +1,8 @@
 {
   "identifier": "ai.yijie.feat178.desktop",
-  "productName": "易界账号验证",
+  "bundle": {
+    "macOS": { "infoPlist": "Info.personal.plist" }
+  },
   "build": {
     "beforeBuildCommand": "pnpm exec vite build --outDir .local/feat178/frontend",
     "frontendDist": "../.local/feat178/frontend"

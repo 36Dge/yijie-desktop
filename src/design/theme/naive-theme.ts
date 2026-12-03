@@ -287,6 +287,13 @@ export function createNaiveThemeOverrides(
       loadingColor: brandText,
       optionTextColor: body
     },
+    DatePicker: {
+      itemColorActive: brandFill,
+      itemTextColorActive: onBrand,
+      itemTextColorCurrent: ink,
+      panelBorderRadius: token('--yj-radius-lg'),
+      panelBoxShadow: overlayShadow
+    },
     Pagination: {
       itemTextColorHover: brandText,
       itemTextColorPressed: brandText,

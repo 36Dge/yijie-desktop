@@ -10,8 +10,8 @@ const emit = defineEmits<{ closed: [] }>();
 
 <template>
   <NModal v-model:show="show" transform-origin="center" @after-leave="emit('closed')">
-    <div class="yj-about" role="dialog" aria-modal="true" aria-label="关于易界" tabindex="-1">
-      <button class="yj-about-close" type="button" aria-label="关闭关于易界" @click="show = false">
+    <div class="yj-about" role="dialog" aria-modal="true" aria-label="关于易界 AI" tabindex="-1">
+      <button class="yj-about-close" type="button" aria-label="关闭关于易界 AI" @click="show = false">
         <YjIcon name="dismiss" size="sm" />
       </button>
       <img class="yj-about-icon" :src="appIcon" alt="" />

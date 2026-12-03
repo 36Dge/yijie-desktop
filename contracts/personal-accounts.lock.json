@@ -1,9 +1,9 @@
 {
-  "version": "0.3.0",
+  "version": "0.5.0",
   "repository": "yijie-contracts",
-  "commit": "79f8651c71da6edddadc5428e840198c37b4c415",
+  "commit": "b9ada312e80dc426e2a3727c3209b8741992d2a0",
   "files": {
-    "openapi/public/personal-accounts.yaml": "63a0d3f35d1d7fe9b802c9738cde53bc830f40de6d4c2a4941190ab5d85feee0",
-    "src/api/generated/personal-accounts.gen.ts": "cc7a26aa18ebeaaca5cb23a69fa2987b6abcf3d47a258d7a1c28efb70b135925"
+    "openapi/public/personal-accounts.yaml": "df8d75f6a8c16ff8ecd42fb4780de9e727443935213dc33565aad64505f1a41d",
+    "src/api/generated/personal-accounts.gen.ts": "46e45a8d968e2045250d606978834d6b4ab53ab3dcb2d60cef811ac11959a83c"
   }
 }

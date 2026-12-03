@@ -109,7 +109,7 @@ fn error(status: StatusCode) -> Response<Vec<u8>> {
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .body(
-            "本次开发界面暂不可用，请正常退出后重新打开易界。"
+            "本次开发界面暂不可用，请正常退出后重新打开易界 AI。"
                 .as_bytes()
                 .to_vec(),
         )

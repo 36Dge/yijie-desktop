@@ -647,6 +647,9 @@ const activeUserInput = computed(() => {
   return request && ["pending", "submitting"].includes(request.state) ? request : null;
 });
 const permissionCanSend = computed(() => !runtimePermissionsEnabled || (permissions.ready.value && !permissions.saving.value && !permissions.deciding.value && !permissions.approvals.value.some((r) => r.status === "pending")));
+const showRuntimeApproval = computed(() => !isDraftMode.value && runtimePermissionsEnabled &&
+  chatStore.selectedAccessMode === "live" &&
+  permissions.approvals.value.some(request => request.status === "pending" && request.kind !== "mcp" && !request.mcp));
 
 const modelBusy = computed(() => expertBusy.value || isStreaming.value || composerSubmissionState.value !== "idle" || draftExecutionPending.value || permissions.busy.value || draft.writing.value || Boolean(draft.pending.value));
 const expertRemovalBlocked = computed(() => modelReadOnly.value || !!expertSubmission.value || isStreaming.value || composerSubmissionState.value !== "idle" || draftExecutionPending.value || permissions.saving.value || permissions.deciding.value !== null || permissions.state.value?.busy === true || permissions.approvals.value.some(item => item.status === "pending") || marketChat.pending.value || !!marketChat.deciding.value || (!!routeSessionId.value && (
@@ -1791,7 +1794,6 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
       <ChatUserInput v-if="activeUserInput" :key="userInput.formKey.value" :request="activeUserInput" :disabled="userInput.blocked.value" :submitting="userInput.submitting.value" :revalidating="userInput.revalidating.value" @interact="userInput.touch" @answer="userInput.answer" />
       <p v-if="userInput.error.value" class="chat-workspace__composer-error" role="alert">{{ userInput.error.value }} <button type="button" :disabled="userInput.loading.value" @click="userInput.refresh">重新读取</button></p>
       <p v-else-if="userInput.notice.value" class="chat-workspace__composer-note" role="status">{{ userInput.notice.value }} <button type="button" @click="userInput.dismissNotice">知道了</button></p>
-      <RuntimeApprovalList v-if="!isDraftMode && runtimePermissionsEnabled && chatStore.selectedAccessMode === 'live'" :requests="permissions.approvals.value" :deciding="permissions.deciding.value" :connected="permissions.approvalsConnected.value && chatStore.hasAction('submit_turn')" @decision="permissions.decide" />
       <p
         v-if="chatStore.selectedAccessMode === 'history-only'"
         class="chat-workspace__composer-note"
@@ -1810,7 +1812,9 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
       </p>
       <ChatSubmissionNotice v-if="submissionNotice" :notice="submissionNotice" :disabled="submitRequested"
         :recoverable="!!expertRecoveryOperation" :recovery-disabled="expertRecoveryBlocked" @recover="recoverExpertBinding" />
+      <RuntimeApprovalList v-if="showRuntimeApproval" :requests="permissions.approvals.value" :deciding="permissions.deciding.value" :connected="permissions.approvalsConnected.value && chatStore.hasAction('submit_turn')" @decision="permissions.decide" />
       <ChatComposer
+        v-else
         :read-attachment-presentation="readAttachmentPresentation"
         :presentation-scope="attachmentPresentationScope"
         ref="composer"
@@ -1889,7 +1893,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
           <ChatPermissionControl :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
         </template>
       </ChatComposer>
-      <p class="chat-generation-notice">内容由 AI 生成，请注意核实</p>
+      <p v-if="!showRuntimeApproval" class="chat-generation-notice">内容由 AI 生成，请注意核实</p>
     </footer>
     <div class="sr-only" aria-live="polite">{{ statusAnnouncement }}</div>
   </section>

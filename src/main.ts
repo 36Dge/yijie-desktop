@@ -38,12 +38,12 @@ if ([featureDriverEnabled, feat128S7bRuntimeEnabled, feat128S10dRuntimeEnabled].
 } else if (import.meta.env.VITE_YIJIE_LOGIN_PROFILE === "phone_sms") {
   if (!root || !personalLoginEnabled) throw new Error("personal_profile_invalid");
   document.documentElement.lang = "zh-CN";
-  document.title = "易界";
+  document.title = "易界 AI";
   import.meta.hot?.on(personalPageReloadEvent, () => {
     if (window.dispatchEvent(new Event(personalPageReloadEvent, { cancelable: true }))) {
       window.location.reload();
     } else {
-      console.info("此项前端改动需正常退出易界后重新打开，当前账号操作将继续。");
+      console.info("此项前端改动需正常退出易界 AI 后重新打开，当前账号操作将继续。");
     }
   });
   void Promise.all([

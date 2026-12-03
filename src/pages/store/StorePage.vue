@@ -86,7 +86,7 @@ function exportData() {
   );
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `易界-商品表现-演示-${period.value}天.csv`;
+  anchor.download = `易界 AI-商品表现-演示-${period.value}天.csv`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   notify(`已导出 ${products.value.length} 条演示商品数据`);
@@ -689,7 +689,7 @@ function changeState(event: Event) {
           >{{ evidence }}
         </li>
       </ul>
-      <h3>易界将为你完成</h3>
+      <h3>易界 AI 将为你完成</h3>
       <ol class="sd-execution" aria-live="polite">
         <li
           v-for="(step, index) in opportunity.steps"

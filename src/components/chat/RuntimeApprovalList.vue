@@ -6,7 +6,7 @@ import ChatApprovalPrompt from "./ChatApprovalPrompt.vue";
 const props = defineProps<{ requests: readonly RuntimeApproval[]; deciding: string | null; connected: boolean }>();
 defineEmits<{ decision: [id: string, decision: RuntimeApprovalDecision] }>();
 // The Host snapshot also contains receipts, including read-only legacy MCP.
-// Only a live, undecided callback belongs beside the composer.
+// Only a live, undecided callback can replace the composer at the bottom.
 const pending = computed(() => props.requests.filter(r => r.status === "pending" && r.kind !== "mcp" && !r.mcp));
 const current = computed(() => pending.value[0]);
 const scopeOpen = ref(false);
@@ -37,7 +37,7 @@ const sources = {
 </template>
 
 <style scoped>
-.runtime-approvals { width:min(100%, var(--yj-layout-chat-composer-max)); margin-block-end:var(--yj-space-2); }
+.runtime-approvals { width:min(100%, var(--yj-layout-chat-composer-max)); }
 .runtime-approvals__scope-toggle { margin-inline-start:auto; padding:0 var(--yj-space-1); border:0; border-radius:var(--yj-radius-xs); background:transparent; color:inherit; cursor:pointer; font:inherit; }
 .runtime-approvals__scope-toggle:hover { color:var(--yj-color-text-primary); text-decoration:underline; }
 .runtime-approvals__scope-toggle:focus-visible { outline:var(--yj-focus-ring-width) solid var(--yj-color-focus-ring); }

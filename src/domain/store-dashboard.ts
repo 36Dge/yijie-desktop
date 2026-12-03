@@ -34,7 +34,7 @@ export const opportunityData = [
     category: "广告提效",
     title: "把预算留给高转化关键词",
     description:
-      "12 个低效词消耗了 18% 广告预算，易界已完成归因并整理调整建议。",
+      "12 个低效词消耗了 18% 广告预算，易界 AI 已完成归因并整理调整建议。",
     impact: "预计节省 $1,280 / 月",
     priority: "优先处理",
     icon: "skillPpcCampaign",

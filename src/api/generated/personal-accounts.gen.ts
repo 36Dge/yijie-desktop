@@ -84,6 +84,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/credits/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the personal balance and lifetime debit statistics
+         * @description All values describe the same account snapshot. The count includes undated historical debits and published imported debits. The latest dated debit is omitted when no debit has a recorded time.
+         */
+        get: operations["readPersonalCreditOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credits/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim an immediate low-balance credit grant
+         * @description The server resolves the account from the signed-in identity and active tenant. A balance strictly below 1000 hundredths qualifies for 5000 hundredths, up to four successful grants per user over their lifetime. The service commits the posting, balance, claim count and audit together. Confirm the revision seen in the overview. Replaying an accepted operation key with the same revision returns its original receipt.
+         */
+        post: operations["claimPersonalCredits"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credits/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page through the authenticated account's debits
+         * @description One row per debit, including subsequent debit adjustments. A published migration includes original debits through its sealed source revision. The net transfer and grants are excluded. Later imported receipts appear once in the account. Filter by inclusive from and exclusive until instants, supplied together. Without dates, undated legacy charges are included and sorted last. Rows are ordered by descending time, revision and posting ID. Reuse the first response's revision on later pages to exclude newer postings. Missing historical display metadata is omitted.
+         */
+        get: operations["listPersonalCreditUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/credits/usage-labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Fill missing display metadata from the creator's existing desktop task bindings
+         * @description Creator-scoped idempotent repair. The first recorded value for each field is retained. A batch is atomic. Labels cannot change the billed amount, time, model dispatch, or admission state.
+         */
+        put: operations["fillPersonalCreditUsageLabels"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/credits/postings": {
         parameters: {
             query?: never;
@@ -128,6 +208,81 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        PersonalCreditOverview: {
+            /** Format: int64 */
+            balance_hundredths: number;
+            /** Format: int64 */
+            revision: number;
+            /** Format: int64 */
+            debit_count: number;
+            latest_dated_debit?: components["schemas"]["DatedDebit"];
+            claim_allowance: components["schemas"]["CreditClaimAllowance"];
+        };
+        CreditClaimAllowance: {
+            /**
+             * Format: int64
+             * @description Exclusive balance threshold for submission.
+             */
+            threshold_hundredths: number;
+            /** Format: int64 */
+            amount_hundredths: number;
+            lifetime_limit: number;
+            claimed_count: number;
+        };
+        CreditClaimRequest: {
+            /** Format: int64 */
+            expected_revision: number;
+        };
+        CreditClaimConflict: {
+            /** @enum {string} */
+            code: "balance_not_eligible" | "claim_limit_reached" | "claim_snapshot_changed" | "idempotency_conflict";
+        };
+        PersonalCreditClaim: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: int64 */
+            amount_hundredths: number;
+            /** Format: int64 */
+            balance_hundredths: number;
+            /** Format: int64 */
+            revision: number;
+            claim_number: number;
+        };
+        DatedDebit: {
+            /** Format: date-time */
+            occurred_at: string;
+            /** Format: int64 */
+            points_hundredths: number;
+        };
+        CreditUsagePage: {
+            /** Format: int64 */
+            revision: number;
+            /** Format: int64 */
+            total: number;
+            items: components["schemas"]["PersonalCreditUsage"][];
+        };
+        PersonalCreditUsage: {
+            /** Format: uuid */
+            posting_id: string;
+            /** Format: int64 */
+            points_hundredths: number;
+            /**
+             * Format: date-time
+             * @description Posting time, or recorded turn completion, start or admission for earlier untimestamped postings.
+             */
+            occurred_at?: string;
+            task_title?: string;
+            model?: string;
+        };
+        UsageDisplay: {
+            task_title: string;
+            model?: string;
+        };
+        SendUsageLabels: {
+            /** Format: uuid */
+            send_id: string;
+            display: components["schemas"]["UsageDisplay"];
+        };
         CreditPostingPage: {
             items: components["schemas"]["PersonalCreditPosting"][];
             next_cursor?: string;
@@ -172,6 +327,7 @@ export interface components {
             tenant_id: string;
         };
         SendIntent: {
+            display?: components["schemas"]["UsageDisplay"];
             /** Format: uuid */
             conversation_ref: string;
             /** Format: uuid */
@@ -211,6 +367,16 @@ export interface components {
         };
     };
     responses: {
+        /** @description The committed credit grant, including the resulting balance at that revision. */
+        CreditClaimReceipt: {
+            headers: {
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PersonalCreditClaim"];
+            };
+        };
         /** @description Invalid request or cursor. */
         InvalidInput: {
             headers: {
@@ -626,6 +792,134 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    readPersonalCreditOverview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current ledger balance and lifetime debit statistics. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalCreditOverview"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    claimPersonalCredits: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditClaimRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["CreditClaimReceipt"];
+            201: components["responses"]["CreditClaimReceipt"];
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            /** @description The balance, lifetime limit or confirmed revision prevents a new grant, or the key was reused for different input. */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditClaimConflict"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listPersonalCreditUsage: {
+        parameters: {
+            query?: {
+                from?: string;
+                until?: string;
+                page?: number;
+                page_size?: 10 | 50 | 100;
+                revision?: number;
+            };
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Filtered account debit count and page at the given ledger revision. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditUsagePage"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    fillPersonalCreditUsageLabels: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Requested personal tenant, checked against live membership. */
+                "X-Yijie-Tenant-ID": components["parameters"]["PersonalTenant"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendUsageLabels"][];
+            };
+        };
+        responses: {
+            /** @description Display metadata acknowledged. */
+            204: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["AccessDenied"];
+            404: components["responses"]["MissingResource"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listPersonalCreditPostings: {

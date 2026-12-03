@@ -1,5 +1,12 @@
-"""Installation-owned media configuration reused by the personal account client."""
+"""Shared product metadata and installation-owned media configuration."""
 import hashlib
+import json
+from pathlib import Path
+
+
+_CONFIG = Path(__file__).resolve().parents[1] / "src-tauri/tauri.conf.json"
+PRODUCT_NAME = json.loads(_CONFIG.read_text(encoding="utf-8"))["productName"]
+APP_BUNDLE_NAME = f"{PRODUCT_NAME}.app"
 
 
 def media_environment(desktop_root):
