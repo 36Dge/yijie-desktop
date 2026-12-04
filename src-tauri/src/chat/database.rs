@@ -4810,7 +4810,17 @@ impl ChatRepository {
             ).map_err(map_sqlite_error)?;
         }
         tx.commit().map_err(map_sqlite_error)?;
-        self.permission_state(session_id)
+        let saved = self.permission_state(session_id)?;
+        #[cfg(all(target_os = "macos", debug_assertions, feature = "personal-dev-hmr"))]
+        if session_id.is_none() && confirms_full {
+            if let Ok(run) = std::env::var("YIJIE_FIRST_FULL_ACCESS_RUN") {
+                eprintln!(
+                    "first_full_access_consent run={run} before={} after={}",
+                    current.full_access_confirmed, saved.full_access_confirmed
+                );
+            }
+        }
+        Ok(saved)
     }
 
     pub fn runtime_approval_session_id(&self, session_id: Uuid) -> Result<Option<Uuid>, ChatError> {

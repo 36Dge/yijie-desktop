@@ -4,7 +4,7 @@
 
 桌面「易界 AI.app」和 `pnpm client:dev` 使用本机账号环境、应用标识和钥匙串访问组。`pnpm tauri:login-local` 与 `pnpm client:account-candidate` 也可启动同一客户端。[启动与更新](development-client.md)
 
-首次验证开通个人空间并获一次 30.00 积分，再次登录进入原空间。运营人员通过 `--prepare` 准备服务，通过 `--configure` 设置短信签名、模板、凭据和共享发送预算。开放注册配置无需登记收件号码。
+短信登录统一开放给中国大陆 +86 手机号，无需预先登记。新号码首次验证后开通个人空间并获一次 30.00 积分。已有号码（含早期测试账号）验证后回到原账号和空间。运营人员通过 `--prepare` 准备服务，通过 `--configure` 设置短信签名、模板和凭据。升级可直接读取原有配置，下次保存时自动去掉旧名单。
 
 启动后先显示易界水獭和「登录」按钮。点击后，系统浏览器打开手机验证码登录页。App 等待期间可以复制本次登录链接到本机浏览器、重新发起登录或取消。重新发起会结束上一次等待。
 
@@ -29,7 +29,7 @@
 | `pnpm tauri:login-local --prepare` | 准备专属数据卷和本地 TLS，构建 API、短信适配器，启动专属 PostgreSQL 和 Keycloak。 |
 | `pnpm tauri:login-local --build-only` | 构建桌面 App 和账号 Host，供本地核对。正常启动时再选择或生成签名 App。 |
 | `pnpm tauri:login-local --trust` | 在当前用户的登录钥匙串中为本项目配置 localhost 的 HTTPS 信任。Chrome 使用同一安装签发、仅含 `DNS:localhost` 的服务器证书。 |
-| `pnpm tauri:login-local --configure` | 在本机弹窗录入或轮换阿里云 AccessKey、短信签名、匹配模板和共享发送预算。方案名称可留空。 |
+| `pnpm tauri:login-local --configure` | 在本机弹窗录入或轮换阿里云 AccessKey、短信签名和匹配模板。方案名称可留空。 |
 | `pnpm tauri:login-local --sms-status` | 以新进程静默读取短信专属条目，只报告就绪状态。退出码 0 表示已配置，4 表示首次待配置。 |
 | `pnpm tauri:login-local --authorize-sms` | 当钥匙串已解锁但系统要求为当前构建授权时，打开系统授权流程，再以新进程验证静默读取。 |
 | `pnpm tauri:login-local --diagnose-sms` | 核对模板类型、登录注册模板和默认方案，并用阿里云 STS 验证已保存的 AccessKey。此检查不发短信。发码权限和签名模板组合由短信服务另行校验。 |

@@ -272,8 +272,8 @@ def browser_trust():
 class SmsConfigurationCancelled(Exception):
     pass
 
-def configure(binary, *, action="setup"):
-    result=subprocess.run([binary,action],env=infra.env())
+def configure(binary):
+    result=subprocess.run([binary,"configure-open"],env=infra.env())
     if result.returncode==2:raise SmsConfigurationCancelled("已取消短信配置，未发送短信。")
     result.check_returncode()
     # Use a fresh, noninteractive process, just as the next start would.
@@ -331,11 +331,15 @@ def main():
                         help="Optional maximum provider dispatch attempts for this whole account verification (ledger runs default to 0)")
     parser.add_argument("--verify-transfer",type=uuid.UUID,help="Display the separately funded isolated ledger preview in this actual signed-in workspace")
     args=parser.add_mutually_exclusive_group()
+    args.add_argument("--first-full-access-acceptance", action="store_true",
+                      help="Run the signed development client with fresh local chat data and real account/model services")
     args.add_argument("--qualify-ledger",nargs=2,type=uuid.UUID,metavar=("RECEIVER_LOGIN","OPERATOR_PROOF"),help="Observe an isolated source-ledger transfer through the signed account client")
     for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","check-media-credential","authorize-media-credential","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
     opts=parser.parse_args()
     os.umask(0o077)
+    if opts.first_full_access_acceptance and (opts.verify_transfer or opts.verification_sms_limit is not None):
+        parser.error("--first-full-access-acceptance uses the standard signed account and model services")
     if opts.verify_transfer and (opts.qualify or opts.qualify_ledger or opts.verification_sms_limit not in (0,1)):
         parser.error("--verify-transfer requires the normal account client and an explicit verification SMS budget")
     if opts.verification_sms_limit is not None and any((opts.prepare, opts.configure, opts.build_only, opts.status, opts.stop, opts.trust, opts.authorize_sms, opts.diagnose_sms, opts.sms_status, opts.check_media_credential, opts.authorize_media_credential)):
@@ -406,7 +410,7 @@ def run_locked(opts):
     else:
         infra.db(api)
     if opts.configure:
-        configure(adapter,action="configure-open");return
+        configure(adapter);return
     browser_trust()
     infra.idp()
     status=sms_status(adapter)
@@ -461,7 +465,7 @@ def run_locked(opts):
         workflow_env.update(YIJIE_ACCOUNT_PREVIEW_RUN=str(opts.verify_transfer),YIJIE_ACCOUNT_CUTOVER_RUN=str(opts.verify_transfer))
     publication=contextlib.nullcontext()
     active=infra.STATE/"active-account-cutover.json"
-    if active.is_file() and not opts.qualify:
+    if active.is_file() and not opts.qualify and not opts.first_full_access_acceptance:
         marker=json.loads(active.read_text())
         transfer=str(uuid.UUID(marker["run"]))
         work=infra.STATE/"migrations"/transfer
@@ -472,7 +476,19 @@ def run_locked(opts):
     if not opts.qualify and (web:=personal_web_service(runtime)):
         api_env["YIJIE_PERSONAL_WEB"]="true"
         executor=service(web[0],[],web[1])
-    frontend = account_dev_ui(ROOT, app_env(build)) if hot_reload else contextlib.nullcontext({})
+    client_env = dict(app_env(build))
+    if opts.first_full_access_acceptance:
+        # Keep the normal directory depth. The Host still denies the entire
+        # signed application's data root, including the daily account data.
+        base = Path.home() / "Library/Application Support/ai.yijie.feat178.desktop"
+        if base.resolve() != base:
+            raise infra.LocalError("账号数据根目录不可用。")
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder = base / f"first-full-access-{run_id}"
+        folder.mkdir(mode=0o700, exist_ok=False)
+        client_env.update(YIJIE_FIRST_FULL_ACCESS_RUN=run_id, VITE_YIJIE_FIRST_FULL_ACCESS_RUN=run_id)
+        print(f"首次完全访问验收 · 新建空资料目录 {folder}", flush=True)
+    frontend = account_dev_ui(ROOT, client_env) if hot_reload else contextlib.nullcontext({})
     with (
         frontend as ui_env,
         publication,
@@ -484,7 +500,7 @@ def run_locked(opts):
         if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
         while True:
             with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
-            e=app_env(build);e.update(YIJIE_PERSONAL_HOST_BINARY=str(host),YIJIE_PERSONAL_HOST_SHA256=host_digest)
+            e=dict(client_env, YIJIE_PERSONAL_HOST_BINARY=str(host), YIJIE_PERSONAL_HOST_SHA256=host_digest)
             e.update(runtime)
             e.update(workflow_env)
             e.update(ui_env)

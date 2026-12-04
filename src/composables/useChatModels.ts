@@ -1,4 +1,4 @@
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import {
   chatModelClient, chatModelsEnabled, kimiK31Candidate,
   type Catalog, type ModelIntent, type ModelState, type ProfileId,
@@ -16,6 +16,8 @@ export function useChatModels(
   const catalog = ref<Catalog | null>(null);
   const state = ref<ModelState | null>(null);
   const loading = ref(false), saving = ref(false), error = ref(""), notice = ref("");
+  const active = ref(true);
+  onScopeDispose(() => { active.value = false; });
   const localNewProfile = ref<ProfileId>(CHAT_COMPOSER_DEFAULT_PROFILE);
   const newProfile = computed({
     get: () => newDraft?.get() ?? localNewProfile.value,
@@ -84,6 +86,23 @@ export function useChatModels(
     }
   }
 
+  // Saving a permission can schedule an idle refresh in the next Vue flush.
+  // Join that read for this draft without issuing another catalog/state request.
+  async function readyAfterRefresh(): Promise<boolean> {
+    const ctx = context(), session = target();
+    const sameScope = () => active.value && context() === ctx && target() === session;
+    await nextTick();
+    if (!sameScope() || !loading.value) return sameScope() && ready.value;
+    return new Promise(resolve => {
+      const stop = watch(() => sameScope() && loading.value, waiting => {
+        if (!waiting) {
+          stop();
+          resolve(sameScope() && ready.value);
+        }
+      }, { flush: "sync" });
+    });
+  }
+
   async function applySwitch(ctx: string, request: PendingSwitch, recover: boolean) {
     const session = request.target, current = ++epoch;
     const isCurrent = () => current === epoch && context() === ctx && target() === session;
@@ -141,6 +160,6 @@ export function useChatModels(
     void refresh();
   }, { immediate: true });
   watch(busy, (value, previous) => { if (previous && !value) void refresh(); });
-  return { catalog, state, profile, loading, saving, error, notice, selectionLocked, readiness, ready, intent, refresh, select, retry, retryLabel,
+  return { catalog, state, profile, loading, saving, error, notice, selectionLocked, readiness, ready, readyAfterRefresh, intent, refresh, select, retry, retryLabel,
     resetNew: () => { newProfile.value = CHAT_COMPOSER_DEFAULT_PROFILE; } };
 }

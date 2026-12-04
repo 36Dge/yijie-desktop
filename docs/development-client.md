@@ -10,6 +10,8 @@
 | `pnpm client:dev`、`pnpm tauri:dev` | 启动同一账号客户端。终端入口要求 Docker 已运行，已有实例占用账号环境时会提示先正常退出。 |
 | `pnpm tauri:demo-fast`、`pnpm tauri:login-local`、`pnpm client:account-candidate` | 兼容命令也进入同一账号版。新安装和已迁移安装使用相同的默认入口。 |
 
+在本机复验“首次确认完全访问后发送”时，先正常退出账号客户端，再运行 `python3 -B scripts/login-local.py --first-full-access-acceptance`。每次启动会创建一个空的本机资料目录，使用真实账号登录并按正常模型计费。授权和聊天记录保存在该轮目录中。正常退出后，从日常图标启动即可回到原资料目录。
+
 两个图标指向项目生成的小型启动器，启动提示由本次账号启动流程显示。改动 Swift 启动器本身或移动项目目录后，使用 `pnpm client:install-entry` 更新图标入口。[图标安装脚本](../scripts/install-development-entry.py) · [命令与启动路由](../scripts/development-client.py)
 
 客户端的正式名称是「易界 AI」。安装器会在桌面和个人「应用程序」中建立 `易界 AI.app`，并迁移能通过项目构建记录核对的旧快捷方式。直接使用旧文件路径的脚本需改用新路径，这项本地启动接口变更为 `contract-impact = breaking`。账号客户端沿用原有的应用标识、签名身份和钥匙串访问组。若 macOS 仍把登录返回链接关联到本项目的旧构建，启动器会登记当前签名包，并注销已退出的旧构建在启动服务中的登记，历史包留存于原目录。

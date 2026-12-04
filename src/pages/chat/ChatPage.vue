@@ -1105,6 +1105,8 @@ async function submitDraft(recoverExpert: boolean): Promise<void> {
   const draftTextAtStart = prompt.value;
   const contextAtStart = chatStore.context?.contextId;
   const pickedSkills = skillSelection.value;
+  const connectorRefs = () => JSON.stringify(connectorSelection.value.map(item => item.reference));
+  const connectorsAtStart = connectorRefs();
   const routeAtStart = route.fullPath;
   const profileAtStart = models.profile.value;
   const projectAtStart = availableProjectId.value;
@@ -1116,7 +1118,7 @@ async function submitDraft(recoverExpert: boolean): Promise<void> {
       transientNotice.value = "专家选择已变化，已保留草稿，请核对当前专家后发送。";
       return false;
     }
-    return prompt.value === draftTextAtStart && skillSelection.value === pickedSkills &&
+    return prompt.value === draftTextAtStart && skillSelection.value === pickedSkills && connectorRefs() === connectorsAtStart &&
       models.profile.value === profileAtStart && availableProjectId.value === projectAtStart && attachmentIds() === attachmentsAtStart;
   };
   const permission = permissions.state.value;
@@ -1125,6 +1127,12 @@ async function submitDraft(recoverExpert: boolean): Promise<void> {
     if (!await newChatPermissionControl.value?.requestFullAccess() || !currentDraft() ||
       !permissionCanSend.value || permissions.state.value?.mode !== "full") return;
     if (!await permissions.setMode("full", true) || !currentDraft() || !permissionCanSend.value) return;
+    const modelReady = await models.readyAfterRefresh();
+    if (!currentDraft() || !permissionCanSend.value || permissions.state.value?.mode !== "full" || !permissions.state.value.fullAccessConfirmed) return;
+    if (!modelReady) {
+      transientNotice.value = "完全访问已确认，模型尚未就绪，原消息已保留在草稿中。";
+      return;
+    }
   }
   const turnSkills = [...pickedSkills];
   let toolNotice = "";

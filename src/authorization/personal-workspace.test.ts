@@ -6,6 +6,23 @@ vi.mock("./personal-profile", () => ({ personalLoginEnabled: true }));
 
 afterEach(() => {
   clearPersonalWorkspace();
+  vi.unstubAllEnvs();
+});
+
+it("isolates two first-use runs for the same account from each other and from daily preferences", () => {
+  const store = new Window({url: "https://workspace.invalid/"}).localStorage;
+  const open = (run: string) => {
+    clearPersonalWorkspace();
+    vi.stubEnv("VITE_YIJIE_FIRST_FULL_ACCESS_RUN", run);
+    bindPersonalWorkspace("account-a", "space-a");
+    return workspaceStorage(store);
+  };
+  open("").setItem("sort", "daily");
+  const first = open("11223344-5566-4778-8aab-ccddeeff0011");
+  expect(first.getItem("sort")).toBeNull();
+  first.setItem("sort", "first");
+  expect(open("11223344-5566-4778-8aab-ccddeeff0022").getItem("sort")).toBeNull();
+  expect(open("").getItem("sort")).toBe("daily");
 });
 
 it("isolates A and B preferences and invalidates every storage handle on logout", () => {

@@ -163,6 +163,14 @@ pub(super) fn bind_admitted_turn(
     Ok(())
 }
 
+fn first_full_access_group(value: &str) -> Result<String, ChatError> {
+    let run = Uuid::parse_str(value).map_err(|_| ChatError::InvalidConfiguration)?;
+    if run.get_version_num() != 4 || run.to_string() != value {
+        return Err(ChatError::InvalidConfiguration);
+    }
+    Ok(format!("first-full-access-{run}"))
+}
+
 pub(crate) fn account_directory(
     base: &std::path::Path,
     ws: personal::Workspace,
@@ -177,11 +185,28 @@ pub(crate) fn account_directory(
         .create(base)
         .map_err(|_| ChatError::InvalidConfiguration)?;
     let mut root = base.to_path_buf();
-    for part in [
-        "accounts".to_owned(),
-        ws.user_id.to_string(),
-        ws.tenant_id.to_string(),
-    ] {
+    let group = match std::env::var_os("YIJIE_FIRST_FULL_ACCESS_RUN") {
+        None => "accounts".to_owned(),
+        Some(value) => {
+            if !cfg!(all(
+                target_os = "macos",
+                debug_assertions,
+                feature = "personal-dev-hmr"
+            )) || !personal::requested()
+                || std::env::var("YIJIE_ENV").as_deref() != Ok("local")
+                || std::env::var("YIJIE_PERSONAL_QUALIFICATION").as_deref() == Ok("true")
+            {
+                return Err(ChatError::InvalidConfiguration);
+            }
+            let group =
+                first_full_access_group(value.to_str().ok_or(ChatError::InvalidConfiguration)?)?;
+            if !base.join(&group).is_dir() {
+                return Err(ChatError::InvalidConfiguration);
+            }
+            group
+        }
+    };
+    for part in [group, ws.user_id.to_string(), ws.tenant_id.to_string()] {
         root = root.join(part);
         super::schedules::candidate::private_directory(&root)?;
     }
@@ -762,6 +787,19 @@ mod tests {
         keychain::{DatabaseKey, ReceiptKey},
         ChatScope,
     };
+
+    #[test]
+    fn first_full_access_runs_have_distinct_sibling_data_directories() {
+        let a = first_full_access_group("11223344-5566-4778-8aab-ccddeeff0011").unwrap();
+        let b = first_full_access_group("11223344-5566-4778-8aab-ccddeeff0022").unwrap();
+        assert_ne!(a, b);
+        let base = std::path::Path::new("/account-data");
+        for group in ["accounts", &a, &b] {
+            let workspace = base.join(group).join("owner").join("tenant");
+            assert_eq!(workspace.ancestors().nth(3), Some(base));
+        }
+        assert!(first_full_access_group(&Uuid::nil().to_string()).is_err());
+    }
 
     #[test]
     fn personal_sessions_reopen_in_the_original_workspace_only() {

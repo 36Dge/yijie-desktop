@@ -2916,6 +2916,64 @@ describe("FEAT-126 ChatPage", () => {
     } finally { wrapper.unmount(); }
   });
 
+  it.skipIf(!chatModelsEnabled || !kimiK31Candidate).each([
+    ["MiniMax-M3", "minimax-m3-high-v1", "ready"],
+    ["Kimi K3.1 Pro", "kimi-k3-1-pro-high-v1", "ready"],
+    ["MiniMax-M3", "minimax-m3-high-v1", "repeat-key"],
+    ["MiniMax-M3", "minimax-m3-high-v1", "edited"],
+    ["MiniMax-M3", "minimax-m3-high-v1", "unavailable"],
+  ] as const)("waits for the model refresh after first full consent (%s, %s, %s)", async (label, profileId, outcome) => {
+    vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");
+    const state = { mode: "full" as const, busy: false, fullAccessConfirmed: false };
+    vi.spyOn(runtimePermissionClient, "get").mockImplementation(async () => ({ ...state }));
+    vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([]);
+    const save = vi.spyOn(runtimePermissionClient, "set").mockImplementation(async () => {
+      state.fullAccessConfirmed = true;
+      return { ...state };
+    });
+    const { wrapper, store } = await mountPage("/chat");
+    try {
+      const create = vi.spyOn(store, "createSessionWithResult").mockResolvedValue(acceptedSubmission());
+      if (profileId !== newChatProfile) {
+        await wrapper.get(".model-trigger").trigger("click");
+        const choice = [...document.querySelectorAll<HTMLButtonElement>('.model-menu [role="menuitemradio"]')]
+          .find(item => item.textContent?.includes(label));
+        expect(choice?.disabled).toBe(false);
+        choice!.click(); await flushPromises();
+      }
+      expect(wrapper.get(".model-trigger").text()).toBe(label);
+      const catalog = vi.mocked(chatModelClient.catalog);
+      const snapshot = await catalog(store.context!.contextId);
+      let finish!: () => void;
+      catalog.mockClear().mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => outcome === "unavailable" ? reject(new Error("catalog unavailable")) : resolve(snapshot);
+      }));
+      const input = wrapper.get("textarea");
+      const original = "统计公开样本的字节数";
+      await input.setValue(original);
+      await wrapper.get('[aria-label="发送任务"]').trigger("click");
+      await flushPromises();
+      expect(create).not.toHaveBeenCalled();
+      document.querySelector<HTMLElement>(".permission-confirm-acknowledgement")!.click();
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".permission-confirm-primary")!.click();
+      await flushPromises();
+      expect(save).toHaveBeenCalledExactlyOnceWith(store.context!.contextId, null, "full", true);
+      expect(catalog).toHaveBeenCalledTimes(1);
+      expect(create).not.toHaveBeenCalled();
+      if (outcome === "edited") await input.setValue("一条新草稿");
+      if (outcome === "repeat-key") await input.trigger("keydown", { key: "Enter" });
+      finish(); await flushPromises();
+      if (outcome === "ready" || outcome === "repeat-key") {
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(create.mock.calls[0]?.slice(0, 3)).toEqual([null, original, { profileId, expectedRevision: 0 }]);
+      } else {
+        expect(create).not.toHaveBeenCalled();
+        expect(input.element.value).toBe(outcome === "edited" ? "一条新草稿" : original);
+      }
+    } finally { wrapper.unmount(); }
+  });
+
   it("keeps permission failures on the new control and recovers through retry", async () => {
     vi.stubEnv("VITE_YIJIE_ENV", "local");
     vi.stubEnv("VITE_YIJIE_LOCAL_PROFILE", "demo_fast");

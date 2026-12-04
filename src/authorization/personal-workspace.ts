@@ -4,7 +4,9 @@ type WorkspaceBinding = Readonly<{ prefix: string; label: string; userId: string
 let active: WorkspaceBinding | null = null;
 
 export function bindPersonalWorkspace(user: string, tenant: string, nickname?: string | null) {
-  const prefix = `yijie.account.${user}.${tenant}.`;
+  const run = import.meta.env.DEV && import.meta.env.VITE_YIJIE_FIRST_FULL_ACCESS_RUN;
+  const storageRoot = run ? `yijie.first-full-access.${run}` : "yijie.account";
+  const prefix = `${storageRoot}.${user}.${tenant}.`;
   if (active && active.prefix !== prefix) throw new Error("personal_workspace_changed");
   active ??= { prefix, label: nickname ?? "用户", userId: user, tenantId: tenant };
 }
