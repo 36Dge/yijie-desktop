@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import type { RuntimeApproval, RuntimeApprovalDecision } from "../../api/runtime-permission-client";
+import { isPendingUserApproval } from "../../domain/runtime-approval-presentation";
 import ChatApprovalPrompt from "./ChatApprovalPrompt.vue";
 
 const props = defineProps<{ requests: readonly RuntimeApproval[]; deciding: string | null; connected: boolean }>();
 defineEmits<{ decision: [id: string, decision: RuntimeApprovalDecision] }>();
 // The Host snapshot also contains receipts, including read-only legacy MCP.
 // Only a live, undecided callback can replace the composer at the bottom.
-const pending = computed(() => props.requests.filter(r => r.status === "pending" && r.kind !== "mcp" && !r.mcp));
+const pending = computed(() => props.requests.filter(isPendingUserApproval));
 const current = computed(() => pending.value[0]);
 const scopeOpen = ref(false);
 watch(() => current.value?.id, () => { scopeOpen.value = false; }, { flush: "sync" });
@@ -15,8 +16,6 @@ const sources = {
   command: { name: "终端", icon: "terminal", question: "允许运行这条命令吗？" },
   file_change: { name: "文件更改", icon: "file", question: "允许这次文件更改吗？" },
   permissions: { name: "权限请求", icon: "shield", question: "允许这次访问吗？" },
-  auto_review: { name: "自动审核需人工确认", icon: "shield", question: "允许这次操作吗？" },
-  mcp: { name: "工具调用", icon: "connector", question: "" },
 } as const;
 </script>
 

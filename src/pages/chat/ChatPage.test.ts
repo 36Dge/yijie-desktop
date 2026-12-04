@@ -2805,6 +2805,44 @@ describe("FEAT-126 ChatPage", () => {
     expect(footer.get(".chat-generation-notice").isVisible()).toBe(true);
   });
 
+  it.each([
+    ["minimax-m3-high-v1", "MiniMax-M3"],
+    [kimiK31Candidate ? "kimi-k3-1-pro-max-v1" : "kimi-k3-max-v1", "Kimi"],
+  ] as const)("keeps a Guardian receipt out of the chat and composer for %s", async (profileId, label) => {
+    vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");
+    vi.spyOn(chatModelClient, "state").mockResolvedValue({ profileId, revision: 3, state: "ready" });
+    vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "auto", busy: false, fullAccessConfirmed: false });
+    const scope = JSON.stringify({ type: "command", command: "wc -c ordinary-note", cwd: "/review-sample" });
+    const rationale = "Internal policy assessment for an ordinary sample.";
+    vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([{
+      id: PROJECT_ID, kind: "auto_review", status: "rejected", summary: "command", scope, reason: rationale,
+    }]);
+    const decide = vi.spyOn(runtimePermissionClient, "decide");
+    const { wrapper, store } = await mountPage(`/chat/${SESSION_ID}`, true);
+    const footer = wrapper.get(".chat-workspace__composer");
+    if (chatModelsEnabled) expect(footer.get(".model-trigger").text()).toContain(label);
+    expect(footer.find(".runtime-approvals").exists()).toBe(false);
+    for (const text of ["自动审核已拒绝", "允许这项操作", rationale, "/review-sample", scope]) {
+      expect(document.body.textContent).not.toContain(text);
+    }
+    await footer.get("textarea").setValue("继续整理已经获得的信息");
+    expect(footer.get('button[aria-label="发送任务"]').attributes("disabled")).toBeUndefined();
+    await footer.get(".permission-trigger").trigger("click"); await flushPromises();
+    const review = document.querySelector<HTMLButtonElement>('.permission-menu [role="menuitem"][aria-haspopup="dialog"]');
+    expect(review?.textContent).toContain("复核操作");
+    expect(document.body.textContent).not.toContain("/review-sample");
+    review!.click(); await flushPromises();
+    const panel = document.querySelector('[role="dialog"][aria-label="复核操作"]');
+    expect(panel?.textContent).toContain("wc -c ordinary-note");
+    expect(panel?.textContent).not.toContain(rationale);
+    expect(panel?.textContent).not.toContain(scope);
+    expect(decide).not.toHaveBeenCalled();
+    store.selectedAccessMode = "history-only";
+    await flushPromises();
+    expect(document.querySelector('[aria-label="复核操作"]')).toBeNull();
+    wrapper.unmount();
+  });
+
   it("keeps the runtime approval footer during disconnects and queued requests without reviving receipts", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");

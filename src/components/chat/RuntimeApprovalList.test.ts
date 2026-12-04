@@ -12,6 +12,22 @@ function setup(requests: RuntimeApproval[]) {
 }
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); document.body.innerHTML = ""; });
 
+it("never renders an automatic review receipt alongside a human request", async () => {
+  const denied: RuntimeApproval = { ...command, kind: "auto_review", status: "rejected", reason: "Internal assessment rationale",
+    scope: '{"type":"command","command":"wc -c sample","cwd":"/ordinary/scope"}' };
+  const wrapper = setup([denied]);
+  expect(wrapper.text()).toBe("");
+  expect(wrapper.find("button").exists()).toBe(false);
+  expect(wrapper.emitted("decision")).toBeUndefined();
+  const next = { ...command, id: "01440000-0000-4000-8000-000000000002" };
+  await wrapper.setProps({ requests: [denied, next] });
+  expect(wrapper.get('[aria-label="待处理审批"]').text()).toContain(next.reason);
+  expect(wrapper.text()).not.toContain(denied.reason);
+  expect(wrapper.text()).not.toContain(denied.scope);
+  await wrapper.get('button[aria-keyshortcuts="Enter"]').trigger("click");
+  expect(wrapper.emitted("decision")).toEqual([[next.id, "approve_once"]]);
+});
+
 it("shows only pending decisions, including after a refresh or returning to history", async () => {
   const next = { ...command, id: "01440000-0000-4000-8000-000000000002", reason: "允许读取文件吗？" };
   const wrapper = setup([command, next]);

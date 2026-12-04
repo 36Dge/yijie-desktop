@@ -2,13 +2,20 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { NCheckbox, NModal, NPopover } from "naive-ui";
 import type { ChatPermissionState, PermissionMode } from "../../api/runtime-permission-client";
+import type { ReviewableAction } from "../../domain/runtime-approval-presentation";
 import type { YjIconName } from "../../icons/registry";
 import YjIcon from "../yijie/YjIcon.vue";
 
-const props = defineProps<{ state: ChatPermissionState | null; disabled: boolean; saving: boolean }>();
-const emit = defineEmits<{ select: [mode: PermissionMode, confirmFullAccess: boolean] }>();
+const props = defineProps<{
+  state: ChatPermissionState | null; disabled: boolean; saving: boolean;
+  reviewActions?: readonly ReviewableAction[]; reviewNotice?: string | null; reviewBusy?: boolean;
+}>();
+const emit = defineEmits<{ select: [mode: PermissionMode, confirmFullAccess: boolean]; approveReviewed: [id: string] }>();
 const open = ref(false);
 const confirm = ref(false);
+const reviewing = ref(false);
+const reviewEntry = ref<HTMLButtonElement | null>(null);
+const reviewBack = ref<HTMLButtonElement | null>(null);
 let resolveConfirmation: ((approved: boolean) => void) | undefined;
 const riskAcknowledged = ref(false);
 const overlay = ref<HTMLElement | null>(null);
@@ -24,6 +31,8 @@ const options: { mode: PermissionMode; label: string; description: string; icon:
 ];
 const selected = computed(() => options.find((o) => o.mode === props.state?.mode) ?? options[0]!);
 const blocked = computed(() => props.disabled || props.saving || !props.state || props.state.busy);
+const canOpenReview = computed(() => !!props.state && !props.saving && (!!props.reviewActions?.length || !!props.reviewNotice));
+const menuBlocked = computed(() => blocked.value && !canOpenReview.value);
 const canApproveFull = computed(() => confirm.value && riskAcknowledged.value && !blocked.value);
 const fullAccessCapabilities: { title: string; description: string; icon: YjIconName }[] = [
   { title: "文件操作", description: "读取、创建、修改、上传或删除此计算机上任意位置的文件", icon: "folder" },
@@ -44,7 +53,9 @@ const acknowledgementTheme = {
   labelPadding: "0 0 0 var(--yj-space-2)",
   boxShadowFocus: "none",
 };
-watch(blocked, (value) => { if (value) { open.value = false; confirm.value = false; } });
+watch(blocked, (value) => { if (value) confirm.value = false; });
+watch(menuBlocked, (value) => { if (value) open.value = false; });
+watch(canOpenReview, (value) => { if (!value && reviewing.value) open.value = false; }, { flush: "sync" });
 watch(confirm, (value) => {
   riskAcknowledged.value = false;
   if (value) void nextTick(focusConfirmation);
@@ -52,10 +63,16 @@ watch(confirm, (value) => {
 }, { flush: "sync" });
 onBeforeUnmount(() => finishConfirmation(false));
 watch(open, async (value) => {
+  if (!value) reviewing.value = false;
   await nextTick();
-  if (value && open.value) menuElement.value?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
-  else if (!value && !blocked.value && !confirm.value) triggerElement.value?.focus({ preventScroll: true });
+  if (value && open.value) (menuElement.value?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ?? reviewEntry.value)?.focus({ preventScroll: true });
+  else if (!value && !menuBlocked.value && !confirm.value) triggerElement.value?.focus({ preventScroll: true });
 });
+async function showReview(value: boolean): Promise<void> {
+  reviewing.value = value && open.value && canOpenReview.value;
+  await nextTick();
+  (reviewing.value ? reviewBack : reviewEntry).value?.focus({ preventScroll: true });
+}
 function requestFullAccess(): Promise<boolean> {
   if (blocked.value || confirm.value) return Promise.resolve(false);
   confirm.value = true;
@@ -99,7 +116,8 @@ function restoreTriggerFocus(): void {
 function navigate(event: KeyboardEvent): void {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")];
+  const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
+  if (!buttons.length) return;
   const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
   const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
   buttons[next]?.focus({ preventScroll: true });
@@ -111,21 +129,35 @@ function navigate(event: KeyboardEvent): void {
     <div ref="overlay" class="chat-control-overlay" />
     <div ref="confirmationOverlay" class="permission-confirm-overlay" />
   </Teleport>
-  <NPopover :to="overlay ?? false" v-model:show="open" trigger="click" placement="top-start" :disabled="blocked" :show-arrow="false" raw>
+  <NPopover :to="overlay ?? false" v-model:show="open" trigger="click" placement="top-start" :disabled="menuBlocked" :show-arrow="false" raw>
     <template #trigger>
       <span class="chat-control-anchor">
-        <button ref="triggerElement" class="permission-trigger yj-control yj-control--pill" :class="{ 'is-full': state?.mode === 'full' }" type="button" :disabled="blocked" :aria-label="`权限审批：${state ? selected.label : '读取中'}`" aria-haspopup="menu" :aria-expanded="open" @keydown.down.prevent="open = !blocked" @keydown.esc="open = false">
+        <button ref="triggerElement" class="permission-trigger yj-control yj-control--pill" :class="{ 'is-full': state?.mode === 'full' }" type="button" :disabled="menuBlocked" :aria-label="`权限审批：${state ? selected.label : '读取中'}`" aria-haspopup="menu" :aria-expanded="open" @keydown.down.prevent="open = !menuBlocked" @keydown.esc="open = false">
           <span class="permission-trigger-icon"><YjIcon :name="selected.icon" size="sm" :stroke-width="1.5" /></span>
           <span class="permission-trigger-label">{{ saving ? '正在保存' : state ? selected.label : '读取权限' }}</span>
           <YjIcon class="yj-control__chevron" name="chevronDown" size="xs" tone="muted" />
         </button>
       </span>
     </template>
-    <div ref="menuElement" class="permission-menu chat-control-menu" role="menu" aria-label="权限审批" @keydown="navigate" @keydown.esc.stop.prevent="open = false">
-      <button v-for="option in options" :key="option.mode" class="chat-control-option" type="button" role="menuitemradio" :aria-checked="state?.mode === option.mode" :class="{ 'is-full': option.mode === 'full' }" @click="choose(option.mode)">
+    <div v-if="open && reviewing" class="permission-menu chat-control-menu permission-review" role="dialog" aria-label="复核操作" @keydown.esc.stop.prevent="showReview(false)">
+      <button ref="reviewBack" type="button" class="chat-control-option" @click="showReview(false)">返回权限菜单</button>
+      <ul v-if="reviewActions?.length">
+        <li v-for="action in reviewActions" :key="action.id">
+          <strong>{{ action.title }}</strong>
+          <pre v-for="(detail, i) in action.details" :key="i">{{ detail }}</pre>
+          <button type="button" class="yj-control" :disabled="reviewBusy" @click="emit('approveReviewed', action.id)">允许这项操作</button>
+        </li>
+      </ul>
+      <p v-if="reviewNotice" role="status">{{ reviewNotice }}</p>
+    </div>
+    <div v-else ref="menuElement" class="permission-menu chat-control-menu" role="menu" aria-label="权限审批" @keydown="navigate" @keydown.esc.stop.prevent="open = false">
+      <button v-for="option in options" :key="option.mode" class="chat-control-option" type="button" role="menuitemradio" :disabled="blocked" :aria-checked="state?.mode === option.mode" :class="{ 'is-full': option.mode === 'full' }" @click="choose(option.mode)">
         <YjIcon :name="option.icon" size="sm" :stroke-width="1.5" :tone="option.mode === 'full' ? 'warning' : 'default'" />
         <span class="permission-option-copy"><span class="permission-option-label">{{ option.label }}</span><span class="permission-option-description">{{ option.description }}</span></span>
         <span class="permission-option-check" aria-hidden="true"><YjIcon v-if="state?.mode === option.mode" name="permissionCheck" size="xs" :stroke-width="1.5" /></span>
+      </button>
+      <button v-if="open && canOpenReview" ref="reviewEntry" class="chat-control-option" type="button" role="menuitem" aria-haspopup="dialog" @click="showReview(true)">
+        <YjIcon name="shield" size="sm" :stroke-width="1.5" />复核操作
       </button>
     </div>
   </NPopover>
@@ -186,6 +218,11 @@ function navigate(event: KeyboardEvent): void {
 .permission-menu {
   width: min(var(--yj-layout-permission-menu-width), calc(var(--yj-ui-viewport-width, 100vw) - var(--yj-space-10)));
 }
+.permission-review { max-height: min(50vh, var(--yj-layout-chat-activity-max-height)); overflow: auto; }
+.permission-review ul { margin: 0; padding: 0; list-style: none; }
+.permission-review li, .permission-review p { padding: var(--yj-space-2) var(--yj-space-3); }
+.permission-review li + li { border-top: var(--yj-border-width) solid var(--yj-color-border-subtle); }
+.permission-review pre { margin-block: var(--yj-space-1); white-space: pre-wrap; overflow-wrap: anywhere; }
 .permission-menu .chat-control-option[aria-checked="true"]:not(:hover):not(:active) { background: transparent; }
 .permission-option-copy { display: grid; gap: var(--yj-space-1); flex: 1; min-width: 0; }
 .permission-option-label { font-weight: var(--yj-font-weight-regular); }

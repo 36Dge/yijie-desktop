@@ -340,7 +340,7 @@ const expertRecoveryOperation = computed(() => {
 const expertRecoveryBlocked = computed(() => {
   const original = expertRecoveryOperation.value;
   return !original || submitting.value || chatExperts.busy.has(original.session) || isStreaming.value ||
-    permissions.saving.value || permissions.deciding.value !== null || permissions.state.value?.busy === true || permissions.approvals.value.some(item => item.status === "pending") ||
+    permissions.saving.value || permissions.deciding.value !== null || permissions.state.value?.busy === true || permissions.hasBlockingApproval.value ||
     !permissionScope.hasCapability("task.read") || !permissionScope.hasCapability("task.create") ||
     (chatExperts.pending[original.session]?.expert !== null && !permissionScope.hasCapability("plugin.read"));
 });
@@ -646,13 +646,15 @@ const activeUserInput = computed(() => {
   const request = userInput.current.value;
   return request && ["pending", "submitting"].includes(request.state) ? request : null;
 });
-const permissionCanSend = computed(() => !runtimePermissionsEnabled || (permissions.ready.value && !permissions.saving.value && !permissions.deciding.value && !permissions.approvals.value.some((r) => r.status === "pending")));
-const showRuntimeApproval = computed(() => !isDraftMode.value && runtimePermissionsEnabled &&
-  chatStore.selectedAccessMode === "live" &&
-  permissions.approvals.value.some(request => request.status === "pending" && request.kind !== "mcp" && !request.mcp));
+const permissionCanSend = computed(() => !runtimePermissionsEnabled || (permissions.ready.value && !permissions.saving.value && !permissions.deciding.value && !permissions.hasBlockingApproval.value));
+const liveRuntimeApprovals = computed(() => !isDraftMode.value && runtimePermissionsEnabled &&
+  routeSessionId.value !== null && routeSessionId.value === chatStore.selectedSessionId &&
+  chatStore.selectedAccessMode === "live" && chatStore.hasAction("read_sessions"));
+const showRuntimeApproval = computed(() => liveRuntimeApprovals.value && permissions.approvals.value.length > 0);
+const canReviewActions = computed(() => liveRuntimeApprovals.value && permissions.approvalsConnected.value && chatStore.hasAction("submit_turn"));
 
 const modelBusy = computed(() => expertBusy.value || isStreaming.value || composerSubmissionState.value !== "idle" || draftExecutionPending.value || permissions.busy.value || draft.writing.value || Boolean(draft.pending.value));
-const expertRemovalBlocked = computed(() => modelReadOnly.value || !!expertSubmission.value || isStreaming.value || composerSubmissionState.value !== "idle" || draftExecutionPending.value || permissions.saving.value || permissions.deciding.value !== null || permissions.state.value?.busy === true || permissions.approvals.value.some(item => item.status === "pending") || marketChat.pending.value || !!marketChat.deciding.value || (!!routeSessionId.value && (
+const expertRemovalBlocked = computed(() => modelReadOnly.value || !!expertSubmission.value || isStreaming.value || composerSubmissionState.value !== "idle" || draftExecutionPending.value || permissions.saving.value || permissions.deciding.value !== null || permissions.state.value?.busy === true || permissions.hasBlockingApproval.value || marketChat.pending.value || !!marketChat.deciding.value || (!!routeSessionId.value && (
   !expertBinding.value || chatExperts.busy.has(routeSessionId.value) || !!chatExperts.pending[routeSessionId.value] || ["applying", "unknown"].includes(expertBinding.value.state) || (!!chatExperts.errors[routeSessionId.value] && expertBinding.value.state !== "unavailable")
 )));
 const modelReadOnly = computed(() => !chatStore.hasAction(isSessionRoute.value ? "submit_turn" : "create_session") || (isSessionRoute.value && chatStore.selectedAccessMode !== "live"));
@@ -1890,7 +1892,9 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
           <ChatModelControl :catalog="models.catalog.value" :profile="models.profile.value" :disabled="modelBlocked || models.selectionLocked.value" :disabled-reason="models.selectionLocked.value ? models.error.value : modelDisabledReason" :loading="models.loading.value" :saving="models.saving.value" @select="models.select" />
         </template>
         <template v-if="!isDraftMode && runtimePermissionsEnabled" #permission-control>
-          <ChatPermissionControl :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
+          <ChatPermissionControl :key="routeSessionId ?? undefined" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value"
+            :review-actions="canReviewActions ? permissions.reviewActions.value : []" :review-notice="canReviewActions ? permissions.overrideNotice.value : null"
+            :review-busy="!!permissions.deciding.value" @select="permissions.setMode" @approve-reviewed="id => permissions.decide(id, 'approve_once')" />
         </template>
       </ChatComposer>
       <p v-if="!showRuntimeApproval" class="chat-generation-notice">内容由 AI 生成，请注意核实</p>

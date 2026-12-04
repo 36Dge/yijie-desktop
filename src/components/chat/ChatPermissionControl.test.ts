@@ -23,6 +23,25 @@ function acknowledgement() { return document.querySelector<HTMLElement>(".permis
 async function toggleAcknowledgement() { acknowledgement().click(); await flushPromises(); }
 
 describe("permission menu interaction", () => {
+  it("opens a review only on demand and submits only the explicitly chosen handle", async () => {
+    const wrapper = setup();
+    await wrapper.setProps({ reviewActions: [{ id: "action-1", title: "终端命令", details: ["wc -c sample"] }] });
+    expect(document.body.textContent).not.toContain("wc -c sample");
+    await wrapper.get(".permission-trigger").trigger("click"); await flushPromises();
+    const review = document.querySelector<HTMLButtonElement>('.permission-menu [role="menuitem"]')!;
+    expect(review.textContent).toContain("复核操作");
+    expect(document.querySelector('[role="dialog"][aria-label="复核操作"]')).toBeNull();
+    review.click(); await flushPromises();
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][aria-label="复核操作"]')!;
+    expect(panel.textContent).toContain("wc -c sample");
+    expect(wrapper.emitted("approveReviewed")).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe("返回权限菜单");
+    panel.querySelector<HTMLButtonElement>("li button")!.click();
+    expect(wrapper.emitted("approveReviewed")).toEqual([["action-1"]]);
+    await wrapper.setProps({ reviewActions: [] }); await flushPromises();
+    expect(document.querySelector('[aria-label="复核操作"]')).toBeNull();
+  });
+
   it("displays the complete risk descriptions and only enables allow while acknowledged", async () => {
     const wrapper = setup();
     await openFullAccess(wrapper);

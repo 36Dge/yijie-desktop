@@ -27,13 +27,13 @@ describe("task permission synchronization", () => {
     client.decide.mockRejectedValue(new Error("temporarily unavailable"));
     await permissions.decide(request.id, "approve_once"); await flushPromises();
     expect(permissions.error.value).toContain("审批提交失败");
-    expect(permissions.approvals.value[0]?.status).toBe("pending");
+    expect(permissions.approvals.value[0]?.id).toBe(request.id);
     expect(permissions.approvalsConnected.value).toBe(true);
     client.decide.mockResolvedValue({ ...request, status: "approved" });
     client.approvals.mockResolvedValue([{ ...request, status: "approved" }]);
     await permissions.decide(request.id, "approve_once"); await flushPromises();
     expect(permissions.error.value).toBeNull();
-    expect(permissions.approvals.value[0]?.status).toBe("approved");
+    expect(permissions.approvals.value).toEqual([]);
   });
   it("retains the last label but blocks sending when permission refresh fails", async () => {
     const { permissions } = setup(); await flushPromises();
@@ -80,6 +80,24 @@ describe("task permission synchronization", () => {
     expect(permissions.busy.value).toBe(false);
   });
 
+  it("allows continuation after a denial and a failed voluntary override", async () => {
+    const denied = { ...request, kind: "auto_review", status: "rejected", reason: "Internal assessment rationale",
+      scope: JSON.stringify({ type: "command", command: "wc -c sample", cwd: "/ordinary" }) } as const;
+    client.approvals.mockResolvedValue([denied]);
+    const { permissions } = setup(); await flushPromises();
+    expect(permissions.busy.value).toBe(false);
+    expect(permissions.approvals.value).toEqual([]);
+    expect(permissions.reviewActions.value).toEqual([{ id: request.id, title: "终端命令", details: ["wc -c sample", "工作目录 /ordinary"] }]);
+    await permissions.decide(request.id, "reject");
+    expect(client.decide).not.toHaveBeenCalled();
+    client.decide.mockRejectedValue(new Error("temporarily unavailable"));
+    await permissions.decide(request.id, "approve_once"); await flushPromises();
+    expect(client.decide).toHaveBeenCalledOnce();
+    expect(permissions.ready.value).toBe(true);
+    expect(permissions.overrideNotice.value).toContain("可以继续对话");
+    expect(permissions.busy.value).toBe(false);
+  });
+
   it("disables approval decisions when their authoritative snapshot is unavailable", async () => {
     client.approvals.mockResolvedValueOnce([request]);
     const { permissions } = setup(); await flushPromises();
@@ -87,5 +105,19 @@ describe("task permission synchronization", () => {
     await permissions.refresh(); await permissions.decide(request.id, "approve_once");
     expect(permissions.ready.value).toBe(false);
     expect(client.decide).not.toHaveBeenCalled();
+  });
+
+  it("keeps automatic review records out of chat admission even with a legacy pending status", async () => {
+    const legacy = { ...request, kind: "auto_review" } as const;
+    client.approvals.mockResolvedValue([legacy]);
+    const { permissions } = setup(); await flushPromises();
+    expect(permissions.approvals.value).toEqual([]);
+    expect(permissions.hasBlockingApproval.value).toBe(false);
+    expect(permissions.reviewActions.value).toEqual([]);
+    const human = { ...request, id: "019c1a00-0000-7000-8000-000000000002" };
+    client.approvals.mockResolvedValue([legacy, human]);
+    await permissions.refresh();
+    expect(permissions.approvals.value).toEqual([human]);
+    expect(permissions.hasBlockingApproval.value).toBe(true);
   });
 });
