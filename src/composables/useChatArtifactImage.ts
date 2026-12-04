@@ -46,7 +46,7 @@ export function useChatArtifactImage(
   const cache = useArtifactMediaCache();
   const entry = shallowRef<ArtifactMediaEntry | null>(null);
   const eligible = computed(() => props.artifact.kind === "image" && props.artifact.status === "ready" && cache.canRead(props.contextId));
-  const generating = computed(() => ["announced", "generating", "processing", "transferring"].includes(props.artifact.status));
+  const generating = computed(() => ["announced", "generating", "processing"].includes(props.artifact.status));
   const title = computed(() => mediaDisplayName(props.artifact, props.userRequest));
   const status = computed(() => artifactImageStatus(props.artifact));
   const alt = computed(() => props.artifact.provenance === "synthetic" ? `本地合成演示图片：${title.value}` : title.value);

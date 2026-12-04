@@ -68,7 +68,8 @@ watch(() => [props.identity, props.text], () => { close(); vote.value = null; re
           <button v-for="reason in answerFeedbackReasons" :key="reason" type="button" role="checkbox" :aria-checked="draft.includes(reason)"
             class="chat-answer-feedback__reason" @click="toggleReason(reason)">{{ reason }}</button>
         </div>
-        <NButton type="primary" attr-type="button" block size="small" :disabled="!draft.length" @click="confirm">确认反馈</NButton>
+        <NButton class="chat-answer-feedback__confirm" type="primary" attr-type="button" block size="small"
+          :bordered="false" :disabled="!draft.length" @click="confirm">确认反馈</NButton>
       </section>
     </NPopover>
     <span class="chat-answer-actions__metadata">
@@ -100,6 +101,11 @@ watch(() => [props.identity, props.text], () => { close(); vote.value = null; re
 .chat-answer-feedback__reason:hover { background: var(--yj-color-control-hover); }
 .chat-answer-feedback__reason[aria-checked="true"] { border-color: var(--yj-color-border-strong); background: var(--yj-color-control-pressed); }
 .chat-answer-feedback__reason:focus-visible { outline: var(--yj-focus-ring-width) solid var(--yj-color-focus-ring); outline-offset: var(--yj-space-1); }
+.chat-answer-feedback__confirm:enabled:focus-visible {
+  outline: none;
+  text-decoration: underline;
+  text-underline-offset: var(--yj-space-1);
+}
 .chat-answer-actions__announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (hover: none) { .chat-answer-actions__time { visibility: visible; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .chat-answer-actions__time { transition: none; } }

@@ -174,15 +174,63 @@ describe("ChatArtifactImage", () => {
     expect(view.html()).not.toMatch(/(?:base64|digest|sha256|hostHref|absolutePath|bearer|file:\/\/)/i);
   });
 
-  it.each(["announced", "generating", "processing", "transferring"] as const)("animates %s without opening or copying unfinished content", async status => {
+  it.each([
+    ["announced", "生成中"], ["generating", "生成中"], ["processing", "处理中"], ["transferring", "加载中…"],
+  ] as const)("presents %s without a percentage or access to unfinished content", async (status, label) => {
     const client = nativeClient();
     const view = mount(ChatArtifactImage, { props: { artifact: artifact({ status, displayName: null }), contextId: CONTEXT_A, client } });
     await flushPromises();
-    expect(view.get('[data-testid="artifact-image-loading"]').text()).toBe(status === "transferring" ? "加载中…" : "生成中…");
+    expect(view.get('[data-testid="artifact-image-loading"]').text()).toBe(label);
+    expect(view.find(".image-generation").exists()).toBe(status !== "transferring");
+    expect(view.find('[role="progressbar"]').exists()).toBe(false);
     expect(view.find("figcaption").exists()).toBe(false);
     expect(view.find("button").exists()).toBe(false);
     expect(client.openImagePreview).not.toHaveBeenCalled();
     expect(client.copyImage).not.toHaveBeenCalled();
+  });
+
+  it("updates reported progress in place and drops it during transfer and preview decoding", async () => {
+    const client = nativeClient();
+    const view = mount(ChatArtifactImage, { props: { artifact: artifact({ status: "announced" }), contextId: CONTEXT_A, client } });
+    const placeholder = view.get(".image-generation").element;
+    for (const [percent, caption] of [[0, "0%"], [21.5, "21.5%"], [99.99, "99.9%"], [100, "100%"]] as const) {
+      const finalizing = percent >= 99;
+      await view.setProps({ artifact: artifact({
+        status: finalizing ? "processing" : "generating",
+        progressStage: finalizing ? "finalizing" : "generating",
+        progressPercent: percent,
+      }) });
+      expect(view.get(".image-generation").element).toBe(placeholder);
+      expect(view.get('[role="status"]').text()).toBe(finalizing ? "收尾中" : "生成中");
+      const progress = view.get('[role="progressbar"]');
+      expect(progress.text()).toBe(caption);
+      expect(progress.attributes("aria-valuenow")).toBe(String(percent));
+    }
+    await view.setProps({ artifact: artifact({ status: "transferring", progressPercent: 100 }) });
+    expect(view.find(".image-generation").exists()).toBe(false);
+    expect(view.find('[role="progressbar"]').exists()).toBe(false);
+    expect(view.get('[role="status"]').text()).toBe("加载中…");
+    expect(client.openImagePreview).not.toHaveBeenCalled();
+    await view.setProps({ artifact: artifact() });
+    await flushPromises();
+    expect(view.get('[data-testid="artifact-image-loading"]').text()).toBe("加载中…");
+    await mediaDom.decodeAll();
+    expect(view.find('[data-testid="artifact-image-preview"]').exists()).toBe(true);
+    expect(view.find('[data-testid="artifact-image-loading"]').exists()).toBe(false);
+    expect(client.openImagePreview).toHaveBeenCalledOnce();
+  });
+
+  it.each(["failed", "cancelled", "expired"] as const)("removes the generation animation and progress for %s images", async status => {
+    const client = nativeClient();
+    const view = mount(ChatArtifactImage, { props: {
+      artifact: artifact({ status: "generating", progressPercent: 22 }), contextId: CONTEXT_A, client,
+    } });
+    await view.setProps({ artifact: artifact({ status }) });
+    expect(view.find(".image-generation").exists()).toBe(false);
+    expect(view.find('[role="progressbar"]').exists()).toBe(false);
+    expect(view.get("figure").attributes("aria-busy")).toBe("false");
+    expect(view.get(".artifact-image__error").text()).not.toBe("");
+    expect(client.openImagePreview).not.toHaveBeenCalled();
   });
 
   it("offers three keyboard actions, leaves quote disabled, and copies through the scoped native client", async () => {

@@ -7,6 +7,7 @@ import { useChatArtifactImage } from "../../composables/useChatArtifactImage";
 import { drawArtifactFrame } from "../../composables/chat-artifact-media-cache";
 import { holdChatAutoFollowKey } from "../../composables/useChatScroll";
 import { fileNameParts } from "../../domain/chat-file-presentation";
+import ChatImageGenerationPlaceholder from "./ChatImageGenerationPlaceholder.vue";
 import YjIcon from "../yijie/YjIcon.vue";
 import YjTooltip from "../yijie/YjTooltip.vue";
 
@@ -15,6 +16,7 @@ const message = useMessage();
 const { eligible, generating, title, status, alt, source, inlinePhase, inlineError, inlineBusy,
   lightboxOpen, lightboxPhase, lightboxError, lightboxBusy, openLightbox, closeLightbox,
   openPreview, action, performAction } = useChatArtifactImage(props, (text, tone) => { message[tone](text); });
+const loading = computed(() => props.artifact.status === "transferring" || inlineBusy.value);
 const id = useId();
 const viewerNameParts = computed(() => fileNameParts(title.value));
 const menuOpen = ref(false);
@@ -275,16 +277,17 @@ defineExpose({ openLightbox: openViewer });
 
 <template>
   <Teleport to="body"><div ref="overlay" class="chat-control-overlay" /></Teleport>
-  <figure v-if="artifact.kind === 'image'" class="artifact-image" :aria-label="title" :aria-busy="generating || inlineBusy">
+  <figure v-if="artifact.kind === 'image'" class="artifact-image" :aria-label="title" :aria-busy="generating || loading">
     <div class="artifact-image__frame" :style="inlineSize" :class="{ 'is-menu-open': menuOpen, 'is-loading-frame': inlineBusy }">
       <button v-if="inlinePhase === 'ready'" ref="preview" type="button" tabindex="0" class="artifact-image__preview" data-testid="artifact-image-preview"
         :aria-label="`预览图片：${title}`" aria-keyshortcuts="Shift+F10" @click="openViewer" @keydown.shift.f10.prevent="openMenuWithKeyboard">
         <span ref="inlineImageHost" class="artifact-image__source-host" />
         <canvas v-if="viewerPresented" ref="inlineCanvas" class="artifact-image__inline" data-testid="artifact-image-inline" role="img" :aria-label="alt" />
       </button>
-      <div v-if="generating || inlineBusy" class="artifact-image__placeholder"  role="status" data-testid="artifact-image-loading">
+      <ChatImageGenerationPlaceholder v-if="generating" :label="status" :percent="artifact.progressPercent" data-testid="artifact-image-loading" />
+      <div v-else-if="loading" class="artifact-image__placeholder" role="status" data-testid="artifact-image-loading">
         <YjIcon class="artifact-image__loading-icon" name="image" size="xl" />
-        <span>{{ generating ? status : '加载中…' }}</span>
+        <span>加载中…</span>
       </div>
       <div v-else-if="inlineError || !eligible" class="artifact-image__placeholder artifact-image__error" :role="inlineError || artifact.status === 'failed' ? 'alert' : 'status'">
         <YjIcon :name="artifact.status === 'cancelled' ? 'image' : 'warning'" size="xl" tone="muted" />
@@ -351,7 +354,7 @@ defineExpose({ openLightbox: openViewer });
 <style scoped>
 .artifact-image { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--yj-space-2); min-width: 0; margin: 0; }
 .artifact-image__frame { position: relative; display: block; max-width: min(100%, var(--yj-image-inline-size)); width: fit-content; border-radius: var(--yj-radius-xs); }
-.artifact-image__frame.is-loading-frame { width: var(--yj-image-placeholder-size); height: var(--yj-image-placeholder-size); }
+.artifact-image__frame.is-loading-frame { width: var(--yj-image-placeholder-size); aspect-ratio: 1; }
 .artifact-image__frame.is-loading-frame .artifact-image__preview { position: absolute; inset: 0; visibility: hidden; }
 .artifact-image__preview { position: absolute; inset: 0; display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; overflow: hidden; background: transparent; cursor: pointer; }
 .artifact-image__frame :deep(.artifact-image__inline) { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: contain; }

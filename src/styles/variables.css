@@ -7,6 +7,10 @@
   /* Generated image dimensions, measured against the reference desktop UI. */
   --yj-image-inline-size: 440px;
   --yj-image-placeholder-size: 210px;
+  --yj-motion-image-generation: 1450ms;
+  --yj-image-generation-sky: #86d5fb;
+  --yj-image-generation-lemon: #ffeb72;
+  --yj-image-generation-aqua: #62f1f3;
   --yj-image-menu-width: 240px;
   --yj-image-viewer-width: 900px;
   --yj-image-viewer-height: 700px;
@@ -358,6 +362,8 @@
   --yj-layout-full-access-confirm-width: 480px;
   --yj-color-full-access-overlay: rgba(0, 0, 0, 0.15);
   --yj-color-full-access-panel: #f7f7f7;
+  --yj-color-full-access-check-fill: #3d3d3d;
+  --yj-color-full-access-check-mark: #ffffff;
   --yj-color-full-access-risk: #c8324e;
   --yj-color-full-access-action: #e5484d;
   --yj-color-full-access-action-disabled: #f5b9b9;
@@ -393,6 +399,9 @@
 }
 
 [data-theme="dark"] {
+  --yj-image-generation-sky: #355e85;
+  --yj-image-generation-lemon: #695e2f;
+  --yj-image-generation-aqua: #18686c;
   --yj-home-mascot-contact-shadow: rgba(0, 0, 0, .30);
   --yj-home-opening-face: #ffffff;
   --yj-home-opening-edge: #a5adb5;
@@ -449,6 +458,7 @@
   --yj-color-tooltip-chart-bg: #c9c9ca;
   --yj-color-full-access-overlay: rgba(0, 0, 0, 0.45);
   --yj-color-full-access-panel: var(--yj-color-bg-subtle);
+  --yj-color-full-access-check-fill: #808080;
   --yj-color-full-access-risk: var(--yj-color-semantic-error-ink);
   --yj-color-full-access-action-disabled: color-mix(in srgb, var(--yj-color-full-access-action) 40%, var(--yj-color-bg-elevated));
   --yj-color-bg-subtle: #22262a;

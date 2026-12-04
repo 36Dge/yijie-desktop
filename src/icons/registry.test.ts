@@ -83,6 +83,7 @@ describe("iconRegistry", () => {
       "folderOpen",
       "gridView",
       "image",
+      "generateImage",
       "viewImage",
       "knowledge",
       "listView",

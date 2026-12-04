@@ -119,11 +119,17 @@ def build_host(build=BUILD):
         candidate=Path(temp)/"desktop-host"
         subprocess.run(["go","build","-trimpath","-buildvcs=false","-o",candidate,"./cmd/desktop-host"],cwd=HOST,check=True)
         requirement, code_hash = sign_new_host(candidate)
-        media=ROOT/".local/development/bin/yijie-artifact-mcp"
-        recorded=json.loads((ROOT/".local/development/startup-build.json").read_text())["artifacts"]["media"]
-        if media.resolve()!=media or not media.is_file():raise infra.LocalError("日常文件工具制品缺失。")
+        # Build both halves of the private media bridge from this checkout.
+        # The legacy development receipt can refer to an older adapter.
+        media_dir=Path(temp)/"media"
+        subprocess.run(["/bin/bash",HOST/"scripts/build-artifact-adapter.sh",media_dir],cwd=HOST,check=True)
+        media=media_dir/"yijie-artifact-mcp"
+        receipt=json.loads((media_dir/"yijie-artifact-mcp.build.json").read_text())
+        recorded=receipt["sha256"]
+        if receipt["collection"]!="successful-cargo-compiler-artifact" or media.resolve()!=media or not media.is_file():
+            raise infra.LocalError("本次构建缺少可核验的媒体工具制品。")
         with media.open("rb") as f:
-            if hashlib.file_digest(f,"sha256").hexdigest()!=recorded:raise infra.LocalError("文件工具与已核验日常制品不同。")
+            if hashlib.file_digest(f,"sha256").hexdigest()!=recorded:raise infra.LocalError("媒体工具与本次构建记录不同。")
         dest=parent/hashlib.sha256((code_hash+requirement+recorded).encode()).hexdigest()/"desktop-host"
         dest.parent.mkdir(mode=0o700,exist_ok=True)
         try: os.link(candidate,dest)

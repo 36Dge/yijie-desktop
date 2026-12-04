@@ -33,16 +33,16 @@ const fullAccessCapabilities: { title: string; description: string; icon: YjIcon
 const acknowledgementTheme = {
   sizeMedium: "var(--yj-space-4)",
   borderRadius: "var(--yj-radius-xs)",
-  border: "var(--yj-border-width) solid var(--yj-color-border-default)",
-  borderFocus: "var(--yj-border-width) solid var(--yj-color-focus-ring)",
-  borderChecked: "var(--yj-border-width) solid var(--yj-color-on-brand)",
+  border: "var(--acknowledgement-border)",
+  borderFocus: "var(--acknowledgement-border)",
+  borderChecked: "var(--acknowledgement-border)",
   color: "var(--yj-color-bg-elevated)",
-  colorChecked: "var(--yj-color-brand-primary)",
-  checkMarkColor: "var(--yj-color-on-brand)",
+  colorChecked: "var(--yj-color-full-access-check-fill)",
+  checkMarkColor: "var(--yj-color-full-access-check-mark)",
   textColor: "var(--yj-color-text-primary)",
   fontSizeMedium: "var(--yj-font-size-body)",
   labelPadding: "0 0 0 var(--yj-space-2)",
-  boxShadowFocus: "var(--yj-shadow-control-focus)",
+  boxShadowFocus: "none",
 };
 watch(blocked, (value) => { if (value) { open.value = false; confirm.value = false; } });
 watch(confirm, (value) => {
@@ -285,8 +285,17 @@ function navigate(event: KeyboardEvent): void {
   line-height: var(--yj-control-line-height);
   overflow-wrap: anywhere;
 }
-.permission-confirm-acknowledgement { display: flex; margin-top: var(--yj-space-5); }
+.permission-confirm-acknowledgement {
+  --acknowledgement-border: var(--yj-border-width) solid var(--yj-color-border-default);
+  display: flex;
+  margin-top: var(--yj-space-5);
+}
+.permission-confirm-acknowledgement[aria-checked="true"] { --acknowledgement-border: none; }
 .permission-confirm-acknowledgement :deep(.n-checkbox__label) { line-height: var(--yj-line-height-body); }
+.permission-confirm-acknowledgement:focus-visible :deep(.n-checkbox__label) {
+  text-decoration: underline;
+  text-underline-offset: var(--yj-space-1);
+}
 .permission-confirm-actions {
   display: flex;
   flex-wrap: wrap;

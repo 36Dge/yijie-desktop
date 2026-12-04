@@ -3,8 +3,8 @@ import type { ArtifactProjection } from "./chat-artifact";
 export function artifactImageStatus(artifact: ArtifactProjection): string {
   switch (artifact.status) {
     case "announced":
-    case "generating":
-    case "processing": return "生成中…";
+    case "generating": return "生成中";
+    case "processing": return artifact.progressStage === "finalizing" ? "收尾中" : "处理中";
     case "transferring": return "加载中…";
     case "cancelled": return "图片生成已取消";
     case "expired": return "图片已过期，无法预览或下载。";
