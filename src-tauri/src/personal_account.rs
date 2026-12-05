@@ -603,16 +603,23 @@ pub(crate) async fn personal_logout(
 ) -> Result<(), CommandError> {
     let folder = directory(&app)?;
     let marker_path = folder.join(logout_marker_name());
-    let marker_saved = persist_logout_marker(&folder, &marker_path).is_ok();
-    auth.personal_lock().await?;
-    // When the file cannot record the intent, try the IdP and Keychain before
-    // any fallible Host cleanup. The local workspace stays locked on error.
-    let early_revocation = if marker_saved {
-        None
-    } else {
-        Some(auth.finish_personal_logout().await)
-    };
-    let _workspace = exit.personal_workspace_guard().await?;
+    let marker_write = persist_logout_marker(&folder, &marker_path);
+    let _workspace = auth
+        .logout_personal_workspace(
+            &marker_path,
+            marker_write,
+            stop_personal_workspace(&app, &exit),
+        )
+        .await?;
+    exit.reopen_personal_login(app.clone());
+    Ok(())
+}
+
+async fn stop_personal_workspace<'a>(
+    app: &AppHandle,
+    exit: &'a crate::chat::exit_owner::ExitOwner,
+) -> Result<tokio::sync::MutexGuard<'a, ()>, NativeAuthError> {
+    let workspace = exit.personal_workspace_guard().await?;
     if let Some(chat) = app.try_state::<ChatRuntime>() {
         chat.lifecycle
             .transition(crate::chat::lifecycle::Phase::Stopping);
@@ -631,15 +638,5 @@ pub(crate) async fn personal_logout(
             .await
             .map_err(|_| NativeAuthError::TransportFailed)?;
     }
-    match early_revocation {
-        Some(result) => result?,
-        None => auth.finish_personal_logout().await?,
-    }
-    match std::fs::remove_file(marker_path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(NativeAuthError::SecureStorageUnavailable.into()),
-    }
-    exit.reopen_personal_login(app.clone());
-    Ok(())
+    Ok(workspace)
 }

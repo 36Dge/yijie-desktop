@@ -332,7 +332,7 @@ impl NativeAuthRuntime {
                 if *GENERATION.borrow() != 0 {
                     return Err(NativeAuthError::LoginInProgress);
                 }
-                self.finish_personal_logout().await?;
+                service.finish_personal_logout(&service.oidc).await?;
                 std::fs::remove_file(logout_marker)
                     .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
             }
@@ -643,28 +643,67 @@ impl NativeAuthRuntime {
         }
         Ok(())
     }
-    pub(crate) async fn finish_personal_logout(&self) -> Result<(), NativeAuthError> {
+    pub(crate) async fn logout_personal_workspace<G>(
+        &self,
+        marker: &std::path::Path,
+        marker_write: std::io::Result<()>,
+        stop_workspace: impl std::future::Future<Output = Result<G, NativeAuthError>>,
+    ) -> Result<G, NativeAuthError> {
         let service = self.personal_service()?;
-        let _guard = service.session_write().await?;
-        *service.storage_blocked.lock().await = true;
-        *service.access.lock().await = None;
-        if let Some(old) = service.load_bound_refresh().await? {
+        service
+            .logout_personal_workspace(marker, marker_write, &service.oidc, stop_workspace)
+            .await
+    }
+}
+
+impl AuthService {
+    async fn finish_personal_logout(
+        &self,
+        revoker: &impl RefreshRevoker,
+    ) -> Result<(), NativeAuthError> {
+        let _guard = self.session_write().await?;
+        *self.storage_blocked.lock().await = true;
+        *self.access.lock().await = None;
+        if let Some(old) = self.load_bound_refresh().await? {
             if old.absolute_expires_at_epoch_seconds > epoch_seconds()? {
-                service
-                    .oidc
-                    .revoke_checked(&SecretValue::new(old.refresh_token.clone()))
+                revoker
+                    .revoke_refresh(&SecretValue::new(old.refresh_token.clone()))
                     .await?;
             }
         }
-        service.store.delete().await
+        self.store.delete().await
     }
-    pub(crate) async fn personal_lock(&self) -> Result<(), NativeAuthError> {
-        self.personal_service()?;
-        let _guard = TRANSITION.lock().await;
-        set_verified_session(None)?;
-        advance();
-        *ACTIVE.lock().await = None;
-        Ok(())
+
+    pub(super) async fn logout_personal_workspace<G>(
+        &self,
+        marker: &std::path::Path,
+        marker_write: std::io::Result<()>,
+        revoker: &impl RefreshRevoker,
+        stop_workspace: impl std::future::Future<Output = Result<G, NativeAuthError>>,
+    ) -> Result<G, NativeAuthError> {
+        {
+            let _transition = TRANSITION.lock().await;
+            set_verified_session(None)?;
+            advance();
+            *ACTIVE.lock().await = None;
+        }
+        let guard = if marker_write.is_err() {
+            // Without a durable marker, retire the credential before fallible Host cleanup.
+            let revoked = self.finish_personal_logout(revoker).await;
+            let guard = stop_workspace.await?;
+            revoked?;
+            guard
+        } else {
+            let guard = stop_workspace.await?;
+            self.finish_personal_logout(revoker).await?;
+            guard
+        };
+        match std::fs::remove_file(marker) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(NativeAuthError::SecureStorageUnavailable),
+        }
+        Ok(guard)
     }
 }
 

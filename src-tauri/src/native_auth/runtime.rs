@@ -119,13 +119,13 @@ struct AuthService {
 
 #[async_trait::async_trait]
 trait RefreshRevoker: Send + Sync {
-    async fn revoke_refresh(&self, refresh_token: &SecretValue);
+    async fn revoke_refresh(&self, refresh_token: &SecretValue) -> Result<(), NativeAuthError>;
 }
 
 #[async_trait::async_trait]
 impl RefreshRevoker for OidcClient {
-    async fn revoke_refresh(&self, refresh_token: &SecretValue) {
-        self.revoke(refresh_token).await;
+    async fn revoke_refresh(&self, refresh_token: &SecretValue) -> Result<(), NativeAuthError> {
+        self.revoke_checked(refresh_token).await
     }
 }
 
@@ -1367,7 +1367,7 @@ impl AuthService {
         revoker: &R,
         refresh_token: &SecretValue,
     ) -> Result<(), NativeAuthError> {
-        revoker.revoke_refresh(refresh_token).await;
+        let _ = revoker.revoke_refresh(refresh_token).await;
         self.clear_all().await
     }
 
@@ -1467,6 +1467,8 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex as StdMutex;
+
+    mod logout_restart;
 
     fn demo_fast_runtime() -> NativeAuthRuntime {
         NativeAuthRuntime {
@@ -1582,11 +1584,12 @@ mod tests {
 
     #[async_trait]
     impl RefreshRevoker for TestRevoker {
-        async fn revoke_refresh(&self, refresh_token: &SecretValue) {
+        async fn revoke_refresh(&self, refresh_token: &SecretValue) -> Result<(), NativeAuthError> {
             self.revoked
                 .lock()
                 .expect("test revocation lock")
                 .push(refresh_token.expose().to_owned());
+            Ok(())
         }
     }
 
