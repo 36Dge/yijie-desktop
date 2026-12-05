@@ -1,5 +1,5 @@
 <script lang="ts">
-export type LoginGuidePhase = "restoring" | "restore-failed" | "login" | "waiting" | "resetting" | "opening" | "recover" | "closing";
+export type LoginGuidePhase = "restoring" | "restore-failed" | "login" | "waiting" | "resetting" | "opening" | "recover" | "closing" | "close-failed";
 </script>
 
 <script setup lang="ts">
@@ -45,13 +45,13 @@ watch(() => props.phase, phase => {
           <button type="button" class="text-button cancel" @click="$emit('cancel')">取消登录</button>
         </div>
       </template>
-      <template v-else-if="phase === 'opening' || phase === 'recover' || phase === 'restore-failed'">
-        <button v-if="phase !== 'opening'" type="button" class="primary" @click="$emit('retryWorkspace')">{{ phase === 'restore-failed' ? '重试恢复登录' : '重试打开工作空间' }}</button>
+      <template v-else-if="phase === 'recover' || phase === 'restore-failed'">
+        <button type="button" class="primary" @click="$emit('retryWorkspace')">{{ phase === 'restore-failed' ? '重试恢复登录' : '重试打开工作空间' }}</button>
         <button type="button" class="text-button cancel" aria-haspopup="dialog" @click="confirmSwitch = true">切换账号</button>
         <YjLogoutDialog v-model:show="confirmSwitch" description="退出本次登录后，可以使用其他账号打开工作空间。" @confirm="$emit('logout')" />
       </template>
-      <button v-else-if="phase === 'closing'" type="button" class="secondary" @click="$emit('logout')">重试退出</button>
-      <p class="notice" role="status">
+      <button v-else-if="phase === 'close-failed'" type="button" class="secondary" @click="$emit('logout')">重试退出</button>
+      <p class="notice" :class="{ 'notice--opening': phase === 'opening' }" role="status">
         <template v-if="note">{{ note }}</template>
         <span v-else-if="phase === 'waiting'" class="sr-only">请在浏览器中完成手机号验证。</span>
         <template v-else-if="phase === 'restoring'">正在恢复登录…</template>
@@ -156,6 +156,7 @@ h2 { margin: 0; font-size: var(--yj-font-size-card-title); font-weight: var(--yj
 }
 .cancel { margin-top: var(--yj-space-3); }
 .notice { max-width: 32em; margin: var(--yj-space-4) 0 0; }
+.notice--opening { margin-block: var(--yj-space-1) var(--yj-space-3); }
 .notice:empty { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 footer { padding: var(--yj-space-2) var(--yj-space-4) clamp(18px, 6vh, 56px); }

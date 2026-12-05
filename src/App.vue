@@ -17,6 +17,7 @@ import { workflowShowcaseUiEnabled } from "./authorization/workflow-showcase-ui-
 import { createChatPermissionLifecycle } from "./authorization/chat-permission-lifecycle";
 import { CHAT_AUTHORITY_RETRY_KEY, CHAT_EXECUTION_PREPARE_KEY } from "./authorization/chat-authority-recovery";
 import { demoFastLocalProfileEnabled } from "./authorization/local-profile";
+import { personalLoginEnabled } from "./authorization/personal-profile";
 import {
   darkTheme,
   type GlobalThemeOverrides,
@@ -117,7 +118,7 @@ async function synchronizeChatRoute(routeChanged: boolean): Promise<void> {
     chatStore.lastErrorCode === "chat_project_invalid"
   ) {
     await router.replace("/chat");
-  } else if (chatStore.lastErrorCode === "chat_context_invalid") {
+  } else if (chatStore.lastErrorCode === "chat_context_invalid" && !personalLoginEnabled) {
     await router.replace("/settings");
   }
 }
@@ -164,6 +165,8 @@ watch(
     if (requiredCapability === null || canRenderCurrentRoute.value) {
       return;
     }
+    // The personal login guide owns workspace recovery and session expiry.
+    if (personalLoginEnabled && !permissionStore.isReady) return;
     // A normal permission refresh may outlive the previous projection (for
     // example after the window sleeps). Keep the route while it is checked;
     // canRenderCurrentRoute still hides protected content until it is valid.

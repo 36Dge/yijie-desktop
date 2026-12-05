@@ -6,6 +6,7 @@ import Login from "./PersonalLoginApp.vue";
 import { personalPageReloadEvent } from "../../authorization/personal-profile";
 import { personalLogoutEvent } from "../../authorization/personal-logout";
 import { personalAccountLabel } from "../../authorization/personal-workspace";
+import { PermissionClientError } from "../../api/permission-client";
 
 const { invoke, usePermissionStore, replace } = vi.hoisted(() => ({
   invoke: vi.fn(), usePermissionStore: vi.fn(), replace: vi.fn(),
@@ -257,11 +258,38 @@ it("keeps the workspace closed when logout overtakes startup restoration", async
   }
 });
 
-it("asks before signing out while a restored workspace is opening", async () => {
-  let finishOpening!: () => void;
+const workspace = { tenant_id: "2cb364ee-f10a-4c2f-a15f-ceb238b01a3d", user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
+
+it.each(["restored", "interactive"])("opens a %s workspace without an interrupting action", async entry => {
+  let finishOpening!: (value: typeof workspace) => void;
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return entry === "restored" ? { nickname: null } : null;
+    if (op === "personal_open_workspace") return new Promise<typeof workspace>(resolve => { finishOpening = resolve; });
+    return null;
+  });
+  usePermissionStore.mockReturnValue({ phase: "ready", ensureInitialized: vi.fn(), isReady: true,
+    selectedTenantId: workspace.tenant_id, hasCapability: () => true });
+  const wrapper = mountLogin();
+  try {
+    await flushPromises();
+    if (entry === "interactive") await wrapper.get("button.primary").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toBe("正在打开个人工作空间…");
+    expect(wrapper.find("button").exists()).toBe(false);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    finishOpening(workspace);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("新建任务"));
+    expect(invoke).not.toHaveBeenCalledWith("personal_cancel_login");
+    expect(invoke).not.toHaveBeenCalledWith("personal_logout");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("asks before switching accounts after workspace opening fails", async () => {
   invoke.mockImplementation(async (op: string) => {
     if (op === "personal_restore_session") return { nickname: null };
-    if (op === "personal_open_workspace") return new Promise<void>(resolve => { finishOpening = resolve; });
+    if (op === "personal_open_workspace") throw { code: "native_auth_transport_failed" };
     return null;
   });
   const wrapper = mountLogin();
@@ -277,12 +305,10 @@ it("asks before signing out while a restored workspace is opening", async () => 
     dialog()!.querySelector<HTMLButtonElement>(".logout-dialog__cancel")!.click();
     await vi.waitFor(() => expect(dialog()).toBeNull());
     expect(invoke).not.toHaveBeenCalledWith("personal_logout");
-    expect(wrapper.get('[role="status"]').text()).toContain("正在打开个人工作空间");
+    expect(wrapper.get("button.primary").text()).toBe("重试打开工作空间");
     await clickSwitch();
     await vi.waitFor(() => expect(dialog()).not.toBeNull());
     dialog()!.querySelector<HTMLButtonElement>(".logout-dialog__confirm")!.click();
-    await flushPromises();
-    finishOpening();
     await flushPromises();
     expect(invoke).toHaveBeenCalledWith("personal_logout");
     expect(replace).not.toHaveBeenCalled();
@@ -291,16 +317,93 @@ it("asks before signing out while a restored workspace is opening", async () => 
   }
 });
 
-it("closes a restored session when the workspace service requires a new login", async () => {
+async function restoredAccountPermissions() {
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return { nickname: null };
+    if (op === "personal_open_workspace") return workspace;
+    return null;
+  });
+  const { createPermissionStoreDefinition } =
+    await vi.importActual<typeof import("../../stores/permission.store")>("../../stores/permission.store");
+  const getMyCapabilities = vi.fn(async () => {
+    const expiresAtEpochMs = Date.now() + 120_000;
+    return { tenantId: workspace.tenant_id, authorizationRevision: 1, expiresAtEpochMs,
+      expiresAt: new Date(expiresAtEpochMs).toISOString(), capabilities: ["task.create"] as const };
+  });
+  const usePermissions = createPermissionStoreDefinition({
+    listMyTenants: async () => [{ tenantId: workspace.tenant_id, displayName: "个人空间" }],
+    getMyCapabilities,
+  });
+  let store: ReturnType<typeof usePermissions>;
+  usePermissionStore.mockImplementation(pinia => (store = usePermissions(pinia)));
+  return { getMyCapabilities, refresh: () => store.refresh() };
+}
+
+it.each(["initialization", "navigation", "refresh"])("returns to login on confirmed session expiry during %s", async stage => {
+  const access = await restoredAccountPermissions();
+  const expired = new PermissionClientError("unauthorized", 401);
+  let finishNavigation: (() => void) | undefined;
+  if (stage === "initialization") access.getMyCapabilities.mockRejectedValueOnce(expired);
+  if (stage === "navigation") replace.mockImplementationOnce(() => new Promise<void>(done => { finishNavigation = done; }));
+  const wrapper = mountLogin();
+  try {
+    if (stage !== "initialization") {
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/chat"));
+      if (stage === "refresh") expect(wrapper.text()).toContain("新建任务");
+      access.getMyCapabilities.mockRejectedValueOnce(expired);
+      await access.refresh();
+    }
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("personal_logout"));
+    finishNavigation?.();
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain("正在返回登录页");
+    expect(wrapper.text()).not.toContain("新建任务");
+    expect(wrapper.text()).not.toContain("重新读取权限");
+    expect(personalAccountLabel()).toBe("");
+    expect(invoke.mock.calls.filter(([op]) => op === "personal_logout")).toHaveLength(1);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("keeps a valid session during a temporary outage and retries lost workspace access from the welcome guide", async () => {
+  const access = await restoredAccountPermissions();
+  const wrapper = mountLogin();
+  try {
+    await vi.waitFor(() => expect(wrapper.text()).toContain("新建任务"));
+    access.getMyCapabilities.mockRejectedValueOnce(new PermissionClientError("unavailable", 503));
+    await access.refresh();
+    expect(wrapper.text()).toContain("新建任务");
+    access.getMyCapabilities.mockRejectedValueOnce(new PermissionClientError("tenant-access-denied", 403));
+    await access.refresh();
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("新建任务");
+    expect(wrapper.get("button.primary").text()).toBe("重试打开工作空间");
+    await wrapper.get("button.primary").trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("新建任务"));
+    expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_login");
+    expect(invoke).not.toHaveBeenCalledWith("personal_logout");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("keeps an expired workspace closed while retrying an incomplete sign-out", async () => {
+  let logoutAttempts = 0;
   invoke.mockImplementation(async (op: string) => {
     if (op === "personal_restore_session") return { nickname: null };
     if (op === "personal_open_workspace") throw { code: "native_auth_session_expired" };
+    if (op === "personal_logout" && ++logoutAttempts === 1) throw { code: "native_auth_transport_failed" };
     return null;
   });
   const wrapper = mountLogin();
   try {
     await flushPromises();
-    expect(invoke).toHaveBeenCalledWith("personal_logout");
+    expect(wrapper.get("button").text()).toBe("重试退出");
+    await wrapper.get("button").trigger("click");
+    await flushPromises();
+    expect(logoutAttempts).toBe(2);
+    expect(wrapper.find("button").exists()).toBe(false);
     expect(usePermissionStore).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     expect(personalAccountLabel()).toBe("");

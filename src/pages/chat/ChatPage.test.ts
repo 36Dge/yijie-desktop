@@ -5,6 +5,7 @@ import { InsufficientPersonalCredits } from "../../api/personal-sends";
 import { createExpertNativeClient, ExpertClientError, expertNativeClient } from "../../api/expert-native-client";
 import { expertDisplay, expertEntry, expertSnapshot } from "../../test/expert-fixture";
 import { usePermissionStore } from "../../stores/permission.store";
+import * as personalProfile from "../../authorization/personal-profile";
 import { useChatComposerDraftStore } from "../../stores/chat-composer-drafts.store";
 import { useChatReadingStore } from "../../stores/chat-reading.store";
 import { useChatExpertsStore } from "../../stores/chat-experts.store";
@@ -1862,6 +1863,21 @@ describe("FEAT-126 ChatPage", () => {
     expect(retryDraftRecovery).not.toHaveBeenCalled();
     expect(requestLocalRecovery).not.toHaveBeenCalled();
     expect(refreshLocalReadiness).not.toHaveBeenCalled();
+  });
+
+  it.each(["ready", "unauthorized"] as const)("rechecks personal chat access on reload when permissions are %s", async status => {
+    const retry = vi.fn(async () => true);
+    const { wrapper, store, router, pinia } = await mountPage("/chat", false, HISTORY, retry);
+    vi.spyOn(personalProfile, "personalLoginEnabled", "get").mockReturnValue(true);
+    const permissions = usePermissionStore(pinia);
+    const refresh = vi.spyOn(permissions, "refresh").mockImplementation(async () => { permissions.phase = status; });
+    store.lastErrorCode = "chat_context_invalid";
+    await flushPromises();
+    await wrapper.get(".chat-notice__action").trigger("click");
+    await flushPromises();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
+    expect(router.currentRoute.value.path).toBe("/chat");
   });
 
   it("keeps old records readable in the single timeline", async () => {

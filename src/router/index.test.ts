@@ -133,6 +133,33 @@ describe("app router", () => {
     expect(chat).not.toHaveBeenCalled();
   });
 
+  it("keeps personal account redirects and old settings links out of the diagnostic page", async () => {
+    vi.stubEnv("VITE_YIJIE_ENV", "local");
+    vi.stubEnv("VITE_YIJIE_LOGIN_PROFILE", "phone_sms");
+    vi.stubEnv("VITE_YIJIE_LOCAL_PROFILE", "");
+    vi.resetModules();
+    try {
+      const { createAppRouter: accountRouter } = await import("./index");
+      const { loaders, chat } = pageLoaders();
+      const settings = vi.fn(loaders.settings);
+      const pages = { ...loaders, settings };
+      const active = accountRouter(createMemoryHistory(), boundary(["task.create"]), pages, true);
+      await active.push("/settings");
+      expect(active.currentRoute.value.path).toBe("/chat");
+      chat.mockClear();
+      const closed = accountRouter(createMemoryHistory(), boundary([], { ready: false }), pages, true);
+      await closed.push("/chat");
+      expect(closed.currentRoute.value.path).toBe("/access-denied");
+      await closed.push("/settings");
+      expect(closed.currentRoute.value.path).toBe("/access-denied");
+      expect(chat).not.toHaveBeenCalled();
+      expect(settings).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it("ROUTE-006 exposes no route for unpublished business modules", () => {
     expect(APP_ROUTE_RECORDS.map((route) => route.path)).toEqual([
       "/",

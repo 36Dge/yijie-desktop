@@ -9,6 +9,7 @@ import { nativeCompletedAt } from "../../domain/chat-answer-actions";
 import { completedTurnAnswer } from "../../domain/conversation-process";
 import { traceIsLive } from "../../domain/conversation-activity-presentation";
 import { dailyProductEnabled } from "../../authorization/local-profile";
+import { personalLoginEnabled } from "../../authorization/personal-profile";
 import ChatTurnCredits from "../../components/chat/ChatTurnCredits.vue";
 import { formatCredits } from "../../api/turn-credits";
 import { InsufficientPersonalCredits, PersonalSendAlreadyProcessed } from "../../api/personal-sends";
@@ -1332,7 +1333,12 @@ async function handleStableErrorAction(): Promise<void> {
     return;
   }
   if (code === "chat_project_invalid") return void pickProject();
-  if (code === "chat_context_invalid" || code === "chat_unauthenticated") return void router.replace("/settings");
+  if (code === "chat_context_invalid" || code === "chat_unauthenticated") {
+    if (!personalLoginEnabled) return void router.replace("/settings");
+    await permissionScope.refresh();
+    if (permissionScope.isReady && await retryChatAuthority()) actionErrorCode.value = null;
+    return;
+  }
   if (chatStore.context === null && chatStore.lastBindFailureStage !== null) {
     actionErrorCode.value = null;
     transientNotice.value = null;

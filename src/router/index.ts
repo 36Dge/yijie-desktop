@@ -34,7 +34,7 @@ export interface AppPageLoaders {
   workflowEditor?: () => Promise<Component>;
   plugins: () => Promise<Component>;
   connectors?: () => Promise<Component>;
-  settings: () => Promise<Component>;
+  settings?: () => Promise<Component>;
   accessDenied: () => Promise<Component>;
 }
 
@@ -50,7 +50,6 @@ const APP_PAGE_LOADERS: AppPageLoaders = {
     ? (await import("../pages/plugins/ExtensionsPage.vue")).default
     : (await import("../pages/plugins/SkillMarketplacePage.vue")).default,
   connectors: async () => (await import("../pages/connectors/ConnectorPage.vue")).default,
-  settings: async () => (await import("../pages/settings/SettingsPage.vue")).default,
   accessDenied: async () => (await import("../pages/access/AccessDeniedPage.vue")).default,
 };
 
@@ -163,10 +162,11 @@ export function createAppRouteRecords(
     meta: { navKey: "workspace", documentTitle: "编辑工作流 · 易界 AI" },
   });
   records.push(
-    {
+    // Match the entry point at build time so the account bundle omits the diagnostic page.
+    import.meta.env.VITE_YIJIE_LOGIN_PROFILE === "phone_sms" ? { path: "/settings", name: "settings", redirect: "/" } : {
       path: "/settings",
       name: "settings",
-      component: pageLoaders.settings,
+      component: pageLoaders.settings ?? (async () => (await import("../pages/settings/SettingsPage.vue")).default),
       meta: {
         navKey: "settings",
         documentTitle: "设置 · 易界 AI",
@@ -236,7 +236,8 @@ export function createAppRouter(
       if (permissionBoundary.enabled) {
         await permissionBoundary.ensureInitialized();
       }
-      return resolveRootRoute({ ...policySnapshot(permissionBoundary), chatUiEnabled });
+      const home = resolveRootRoute({ ...policySnapshot(permissionBoundary), chatUiEnabled });
+      return personalLoginEnabled && home === "/settings" ? "/access-denied" : home;
     }
 
     if (!chatUiEnabled && (route.path === "/chat" || route.path.startsWith("/chat/"))) {

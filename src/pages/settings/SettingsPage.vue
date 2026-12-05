@@ -3,13 +3,12 @@ import { computed, ref } from "vue";
 import { NCard, NText } from "naive-ui";
 import { nativeAuthClient } from "../../api/native-auth-client";
 import { demoFastLocalProfileEnabled } from "../../authorization/local-profile";
-import { personalLoginEnabled } from "../../authorization/personal-profile";
-import { personalAccountLabel } from "../../authorization/personal-workspace";
 import { localWhitelistLoginEnabled } from "../../authorization/local-whitelist-login-config";
 import { authoritativePermissionUiEnabled } from "../../authorization/permission-ui-config";
 import type { PermissionPhase } from "../../domain/permissions";
 import { usePermissionStore } from "../../stores/permission.store";
 import YjLogoutDialog from "../../components/yijie/YjLogoutDialog.vue";
+import PersonalLoginGuide from "../access/PersonalLoginGuide.vue";
 
 const permissionStore = usePermissionStore();
 const operationPending = ref(false);
@@ -20,6 +19,10 @@ const localUsername = ref("");
 const localPassword = ref("");
 const localUsernameError = ref<string | null>(null);
 const localPasswordError = ref<string | null>(null);
+
+const requiresLogin = computed(() => signedOut.value || permissionStore.phase === "unauthorized");
+const showLoginGuide = computed(() => requiresLogin.value && !demoFastLocalProfileEnabled &&
+  !localWhitelistLoginEnabled && import.meta.env.VITE_FEAT128_S10D_RUNTIME !== "true");
 
 const selectedTenant = computed(() =>
   permissionStore.tenants.find(
@@ -94,17 +97,18 @@ async function login(): Promise<void> {
   }
   operationPending.value = true;
   operationMessage.value = null;
+  if (requiresLogin.value) signedOut.value = true;
   try {
     await nativeAuthClient.login();
-    signedOut.value = false;
     permissionStore.clearForLogout();
     if (authoritativePermissionUiEnabled) {
       await permissionStore.ensureInitialized();
     } else {
       operationMessage.value = "登录已完成；权威权限界面仍保持安全关闭。";
     }
+    signedOut.value = false;
   } catch {
-    operationMessage.value = "登录未完成，请检查本地身份环境后重试。";
+    operationMessage.value = "登录未完成，请点击登录重试。";
   } finally {
     operationPending.value = false;
   }
@@ -182,7 +186,11 @@ async function selectTenant(tenantId: string): Promise<void> {
 </script>
 
 <template>
-  <section class="page" aria-labelledby="settings-page-title">
+  <PersonalLoginGuide v-if="showLoginGuide"
+    :phase="operationPending ? 'restoring' : 'login'"
+    :note="operationMessage ?? (operationPending ? '正在登录…' : '请重新登录以继续。')"
+    :can-copy="false" @login="login" />
+  <section v-else class="page" aria-labelledby="settings-page-title">
     <div class="page__content">
       <h1 id="settings-page-title" class="page__title">设置</h1>
 
@@ -228,10 +236,6 @@ async function selectTenant(tenantId: string): Promise<void> {
           <n-text>{{ statusCopy.detail }}</n-text>
 
           <dl v-if="selectedTenant" class="access-state__facts">
-            <div v-if="personalLoginEnabled">
-              <dt>当前账号</dt>
-              <dd>{{ personalAccountLabel() }}</dd>
-            </div>
             <div>
               <dt>当前租户</dt>
               <dd>{{ selectedTenant.displayName }}</dd>
@@ -276,7 +280,7 @@ async function selectTenant(tenantId: string): Promise<void> {
               重新读取权限
             </button>
             <button
-              v-if="signedOut || permissionStore.phase === 'unauthorized' || permissionStore.phase === 'recovery'"
+              v-if="requiresLogin || permissionStore.phase === 'recovery'"
               class="button yj-control yj-control--regular"
               type="button"
               :disabled="operationPending"
@@ -362,14 +366,9 @@ async function selectTenant(tenantId: string): Promise<void> {
           </div>
         </form>
       </n-card>
-
-      <n-card class="page__card" title="Sidecar" :bordered="false">
-        <n-text v-if="personalLoginEnabled">登录后，易界 AI 为当前个人工作空间启动任务服务。</n-text>
-        <n-text v-else>Desktop 自动管理 Codex Runtime 与 yijie-agent-host sidecar，无需用户登录。</n-text>
-      </n-card>
     </div>
     <YjLogoutDialog v-model:show="logoutOpen"
-      :description="personalLoginEnabled ? undefined : '退出后，需要重新登录才能访问当前账号。'"
+      description="退出后，需要重新登录才能访问当前账号。"
       @confirm="logout" />
   </section>
 </template>

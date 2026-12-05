@@ -59,6 +59,26 @@ async function mountDemoFastSettings() {
 }
 
 describe("Settings permission recovery", () => {
+  it("offers the standard sign-in action when a regular desktop session has expired", async () => {
+    const { store, mountPage } = await mountEnabledSettings();
+    const { nativeAuthClient } = await import("../../api/native-auth-client");
+    store.phase = "unauthorized";
+    vi.spyOn(store, "ensureInitialized").mockImplementation(async () => { store.phase = "ready"; });
+    const wrapper = mountPage();
+    try {
+      expect(wrapper.get("h1").text()).toBe("欢迎来到易界 AI");
+      expect(wrapper.findAll("button").map(button => button.text())).toEqual(["登录"]);
+      expect(wrapper.text()).not.toContain("账户与权限");
+      expect(wrapper.text()).not.toContain("Sidecar");
+      await wrapper.get("button").trigger("click");
+      await flushPromises();
+      expect(nativeAuthClient.login).toHaveBeenCalledOnce();
+      expect(wrapper.text()).toContain("权限已就绪");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("SETTINGS-001 renders zero-tenant recovery without a protected module", async () => {
     const { store, mountPage } = await mountEnabledSettings();
     store.phase = "recovery";

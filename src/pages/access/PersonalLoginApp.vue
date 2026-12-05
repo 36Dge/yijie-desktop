@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type App as VueApp } from "vue";
+import { createApp, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type App as VueApp } from "vue";
 import { personalPageReloadEvent } from "../../authorization/personal-profile";
 import { personalLogoutEvent } from "../../authorization/personal-logout";
-import { createPinia } from "pinia";
+import { createPinia, disposePinia, type Pinia } from "pinia";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { createApp } from "vue";
 import { bindPersonalWorkspace, clearPersonalWorkspace, workspaceStorage } from "../../authorization/personal-workspace";
 import type { components } from "../../api/generated/personal-accounts.gen";
 import PersonalLoginGuide, { type LoginGuidePhase } from "./PersonalLoginGuide.vue";
 
 type Workspace = components["schemas"]["PersonalWorkspace"];
+type WorkspacePermissions = ReturnType<typeof import("../../stores/permission.store").usePermissionStore>;
+const expiredSessionMessage = "登录已过期，正在返回登录页…";
 type Preview = {run:string;opening:number;staged_rows:number;source_net:number;published:number;actual_balance:number;imported_first_page:number;head:string};
 const preview=ref<Preview|null>(null);
 const previewValue=ref<HTMLElement|null>(null);
@@ -23,13 +24,21 @@ const accountCandidate = import.meta.env.VITE_YIJIE_ACCOUNT_CANDIDATE === "true"
 const binding = ref<"available" | "pending" | "done" | "failed">("available");
 const business = ref<HTMLElement | null>(null);
 const mounted = shallowRef<VueApp | null>(null);
+const workspaceAccess = shallowRef<{ pinia: Pinia; permissions: WorkspacePermissions } | null>(null);
 let generation = 0;
-let logoutPending = false;
 let verifiedNickname: string | null = null;
 
 function clearAccount() {
   verifiedNickname = null;
   clearPersonalWorkspace();
+}
+
+function unmountWorkspace() {
+  const access = workspaceAccess.value;
+  workspaceAccess.value = null;
+  mounted.value?.unmount();
+  mounted.value = null;
+  if (access) disposePinia(access.pinia);
 }
 
 async function openWorkspace(epoch: number) {
@@ -78,18 +87,27 @@ async function openWorkspace(epoch: number) {
   if (epoch !== generation || !business.value) return;
   const pinia = createPinia();
   const permissions = usePermissionStore(pinia);
+  workspaceAccess.value = { pinia, permissions };
+  if (epoch !== generation) return;
   await permissions.ensureInitialized();
   if (epoch !== generation) return;
   if (permissions.phase === "tenant-selection-required") {
     await permissions.selectTenant(workspace.tenant_id);
   }
-  if (!permissions.isReady || permissions.selectedTenantId !== workspace.tenant_id ||
-      !permissions.hasCapability("task.create") || epoch !== generation) throw Error("workspace unavailable");
-  const app = createApp(App).use(pinia).use(router);
+  if (epoch !== generation) return;
+  const canOpen = () => permissions.isReady && permissions.selectedTenantId === workspace.tenant_id &&
+    permissions.hasCapability("task.create");
+  if (!canOpen()) throw Error("workspace unavailable");
+  // Own the router throughout navigation. Business components mount only after the final access check.
+  const app = createApp(() => phase.value === "ready" ? h(App) : null).use(pinia).use(router);
+  app.mount(business.value);
+  mounted.value = app;
   await router.replace("/chat");
+  if (epoch !== generation) return;
   await router.isReady();
   if (epoch !== generation) return;
-  app.mount(business.value); mounted.value=app; phase.value = "ready";
+  if (!canOpen()) throw Error("workspace unavailable");
+  phase.value = "ready";
 }
 
 function workspaceMessage(error: unknown) {
@@ -99,6 +117,24 @@ function workspaceMessage(error: unknown) {
   return "个人工作空间暂时无法打开。";
 }
 
+function showWorkspaceRecovery(error?: unknown) {
+  ++generation;
+  unmountWorkspace();
+  clearPersonalWorkspace();
+  phase.value = "recover";
+  note.value = workspaceMessage(error);
+}
+
+watch(() => workspaceAccess.value?.permissions.phase, status => {
+  if (!status) return;
+  if (status === "unauthorized") {
+    void closeSession(expiredSessionMessage);
+  } else if (phase.value === "ready" && !workspaceAccess.value?.permissions.isReady &&
+             status !== "loading" && status !== "discovering") {
+    showWorkspaceRecovery();
+  }
+}, { flush: "sync" });
+
 async function openVerifiedWorkspace(epoch: number) {
   try {
     await openWorkspace(epoch);
@@ -106,11 +142,10 @@ async function openVerifiedWorkspace(epoch: number) {
     if (epoch !== generation) return;
     const code = (error as { code?: string } | null)?.code;
     if (code === "native_auth_signed_out" || code === "native_auth_session_expired") {
-      await logout();
+      await closeSession(expiredSessionMessage);
       return;
     }
-    phase.value = "recover";
-    note.value = workspaceMessage(error);
+    showWorkspaceRecovery(error);
   }
 }
 
@@ -217,18 +252,22 @@ async function qualifyHost() {
 watch([qualifyEnabled, phase], ([enabled, current]) => {
   if (accountCandidate && enabled && current === "ready") void qualifyHost();
 }, { flush: "post" });
-async function logout() {
-  if (logoutPending) return;
-  logoutPending = true;
+function logout() {
+  return closeSession("正在安全退出账号…");
+}
+
+async function closeSession(message: string) {
+  if (phase.value === "closing") return;
   ++generation;
+  phase.value = "closing";
+  note.value = message;
+  unmountWorkspace();
   clearAccount();
-  phase.value="closing";
-  note.value="正在安全退出账号…";
-  mounted.value?.unmount();
-  mounted.value=null;
   try { await invoke("personal_logout"); }
-  catch { note.value="退出账号尚未完成。请检查网络和本机存储后重试。"; }
-  finally { logoutPending = false; }
+  catch {
+    phase.value = "close-failed";
+    note.value = "退出账号尚未完成。请检查网络和本机存储后重试。";
+  }
 }
 
 // Vue handles ordinary component updates. A full reload can discard the
@@ -248,8 +287,8 @@ onBeforeUnmount(() => {
   if (import.meta.env.DEV) window.removeEventListener(personalPageReloadEvent, protectActiveSession);
   ++generation;
   if (phase.value === "waiting") void invoke("personal_cancel_login").catch(() => {});
+  unmountWorkspace();
   clearAccount();
-  mounted.value?.unmount();
   window.removeEventListener(personalLogoutEvent, logout);
 });
 </script>

@@ -1,10 +1,19 @@
+<script setup lang="ts">
+import { localChatUiEnabled } from "../../authorization/chat-ui-config";
+import { personalLoginEnabled } from "../../authorization/personal-profile";
+import { usePermissionStore } from "../../stores/permission.store";
+
+const permissions = usePermissionStore();
+</script>
+
 <template>
   <section class="access-denied" aria-labelledby="access-denied-title">
     <div class="access-denied__panel" role="alert">
       <p class="access-denied__eyebrow">访问受限</p>
       <h1 id="access-denied-title">无权访问此模块</h1>
       <p>当前租户没有该模块的使用权限。页面内容未加载，也不会尝试绕过权限。</p>
-      <RouterLink class="access-denied__action" to="/settings">前往设置</RouterLink>
+      <RouterLink v-if="!personalLoginEnabled" class="access-denied__action" to="/settings">前往设置</RouterLink>
+      <RouterLink v-else-if="localChatUiEnabled && permissions.hasCapability('task.create')" class="access-denied__action" to="/chat">返回新建任务</RouterLink>
     </div>
   </section>
 </template>
