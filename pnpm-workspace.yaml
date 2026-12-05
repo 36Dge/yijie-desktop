@@ -11,5 +11,9 @@ overrides:
 allowBuilds:
   esbuild: true
 
+# Reconcile the installed tree with the lockfile even when pnpm's workspace
+# timestamp is current. The desktop WebView requires the patched ECharts build.
+optimisticRepeatInstall: false
+
 patchedDependencies:
   echarts@6.1.0: patches/echarts@6.1.0.patch
