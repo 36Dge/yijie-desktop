@@ -621,11 +621,21 @@ const stableError = computed(() => errorNotice(
 ));
 const isStreaming = computed(() => chatStore.phase === "streaming");
 const runtimePermissionsEnabled = import.meta.env.VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED === "true" && dailyProductEnabled;
+const runtimePermissionContextId = computed(() => {
+  const sessionId = routeSessionId.value;
+  if (!runtimePermissionsEnabled || isDraftMode.value || sessionId !== chatStore.selectedSessionId) return null;
+  // A null session reads new-chat defaults. Suspend the context itself while a task is being cleaned up.
+  const allowed = sessionId === null ? chatStore.hasAction("create_session")
+    : normalPurposeReady.value && chatStore.selectedAccessMode === "live" && chatStore.hasAction("read_sessions") &&
+      !chatStore.deleteRequestPending && chatStore.cleanupStatus === null;
+  return allowed ? chatStore.context?.contextId ?? null : null;
+});
 const permissions = useRuntimePermissions(
-  () => runtimePermissionsEnabled && !isDraftMode.value && normalPurposeReady.value ? chatStore.context?.contextId ?? null : null,
-  () => chatStore.selectedSessionId,
+  () => runtimePermissionContextId.value,
+  () => routeSessionId.value,
   () => expertBusy.value || isStreaming.value || composerSubmissionState.value !== "idle",
 );
+const permissionLoading = computed(() => runtimePermissionContextId.value !== null && permissions.state.value === null && permissions.error.value === null);
 const interactionToolsEnabled = runtimePermissionsEnabled && import.meta.env.VITE_YIJIE_INTERACTION_TOOLS === "true";
 const questionDraftScope = computed(() => {
   if (!interactionToolsEnabled || isDraftMode.value || chatStore.selectedAccessMode === "history-only") return null;
@@ -638,7 +648,7 @@ const questionDraftScope = computed(() => {
   });
 });
 const userInput = useUserInput(
-  () => interactionToolsEnabled && !isDraftMode.value && normalPurposeReady.value && !chatStore.deleteRequestPending && chatStore.selectedAccessMode === "live" && chatStore.hasAction("read_sessions") ? chatStore.context?.contextId ?? null : null,
+  () => interactionToolsEnabled && isSessionRoute.value ? runtimePermissionContextId.value : null,
   () => chatStore.cleanupStatus === null ? routeSessionId.value : null,
   () => chatStore.hasAction("submit_turn") && permissionScope.hasCapability("task.create"),
   () => questionDraftScope.value,
@@ -648,9 +658,7 @@ const activeUserInput = computed(() => {
   return request && ["pending", "submitting"].includes(request.state) ? request : null;
 });
 const permissionCanSend = computed(() => !runtimePermissionsEnabled || (permissions.ready.value && !permissions.saving.value && !permissions.deciding.value && !permissions.hasBlockingApproval.value));
-const liveRuntimeApprovals = computed(() => !isDraftMode.value && runtimePermissionsEnabled &&
-  routeSessionId.value !== null && routeSessionId.value === chatStore.selectedSessionId &&
-  chatStore.selectedAccessMode === "live" && chatStore.hasAction("read_sessions"));
+const liveRuntimeApprovals = computed(() => isSessionRoute.value && runtimePermissionContextId.value !== null);
 const showRuntimeApproval = computed(() => liveRuntimeApprovals.value && permissions.approvals.value.length > 0);
 const canReviewActions = computed(() => liveRuntimeApprovals.value && permissions.approvalsConnected.value && chatStore.hasAction("submit_turn"));
 
@@ -1617,7 +1625,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
           <ChatModelControl :catalog="models.catalog.value" :profile="models.profile.value" :disabled="modelBlocked || models.selectionLocked.value" :disabled-reason="models.selectionLocked.value ? models.error.value : modelDisabledReason" :loading="models.loading.value" :saving="models.saving.value" @select="models.select" />
         </template>
         <template v-if="!isDraftMode && runtimePermissionsEnabled" #permission-control>
-          <ChatPermissionControl ref="newChatPermissionControl" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" @select="permissions.setMode" />
+          <ChatPermissionControl ref="newChatPermissionControl" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" :loading="permissionLoading" @select="permissions.setMode" />
         </template>
       </ChatComposer>
     </div>
@@ -1906,7 +1914,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
           <ChatModelControl :catalog="models.catalog.value" :profile="models.profile.value" :disabled="modelBlocked || models.selectionLocked.value" :disabled-reason="models.selectionLocked.value ? models.error.value : modelDisabledReason" :loading="models.loading.value" :saving="models.saving.value" @select="models.select" />
         </template>
         <template v-if="!isDraftMode && runtimePermissionsEnabled" #permission-control>
-          <ChatPermissionControl :key="routeSessionId ?? undefined" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value"
+          <ChatPermissionControl :key="routeSessionId ?? undefined" :state="permissions.state.value" :disabled="!permissions.ready.value || permissions.busy.value" :saving="permissions.saving.value" :loading="permissionLoading"
             :review-actions="canReviewActions ? permissions.reviewActions.value : []" :review-notice="canReviewActions ? permissions.overrideNotice.value : null"
             :review-busy="!!permissions.deciding.value" @select="permissions.setMode" @approve-reviewed="id => permissions.decide(id, 'approve_once')" />
         </template>

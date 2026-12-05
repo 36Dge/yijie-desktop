@@ -5,6 +5,7 @@ import { InsufficientPersonalCredits } from "../../api/personal-sends";
 import { createExpertNativeClient, ExpertClientError, expertNativeClient } from "../../api/expert-native-client";
 import { expertDisplay, expertEntry, expertSnapshot } from "../../test/expert-fixture";
 import { usePermissionStore } from "../../stores/permission.store";
+import * as localProfile from "../../authorization/local-profile";
 import * as personalProfile from "../../authorization/personal-profile";
 import { useChatComposerDraftStore } from "../../stores/chat-composer-drafts.store";
 import { useChatReadingStore } from "../../stores/chat-reading.store";
@@ -255,6 +256,11 @@ function historyWithAcceptedTurn(
 }
 
 const mountedPages: VueWrapper[] = [];
+
+function enableRuntimePermissions() {
+  vi.spyOn(localProfile, "dailyProductEnabled", "get").mockReturnValue(true);
+  vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");
+}
 
 async function mountPage(
   path: string,
@@ -3009,14 +3015,15 @@ describe("FEAT-126 ChatPage", () => {
     } finally { wrapper.unmount(); }
   });
 
-  it("silently checks deletion while retiring question reads for that session", async () => {
+  it("silently checks deletion while retiring permission, approval and question reads for that session", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    vi.stubEnv("VITE_YIJIE_ENV", "local");
-    vi.stubEnv("VITE_YIJIE_LOCAL_PROFILE", "demo_fast");
-    vi.stubEnv("VITE_YIJIE_RUNTIME_PERMISSIONS_ENABLED", "true");
+    enableRuntimePermissions();
     vi.stubEnv("VITE_YIJIE_INTERACTION_TOOLS", "true");
-    vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "ask", busy: false, fullAccessConfirmed: false });
-    vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([]);
+    const get = vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "full", busy: false, fullAccessConfirmed: true });
+    let rejectApprovals!: (reason: Error) => void;
+    const approvals = vi.spyOn(runtimePermissionClient, "approvals")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectApprovals = reject; }))
+      .mockResolvedValue([]);
     let rejectRead!: (reason: Error) => void;
     const snapshot = vi.spyOn(userInputClient, "snapshot").mockRejectedValueOnce(new Error("unavailable"))
       .mockImplementation(() => new Promise((_resolve, reject) => { rejectRead = reject; }));
@@ -3041,18 +3048,30 @@ describe("FEAT-126 ChatPage", () => {
       await flushPromises();
       const error = "暂时无法同步问题或回答回执";
       expect(wrapper.text()).toContain(error);
+      expect(wrapper.get(".permission-trigger").text()).toBe("读取权限");
       await wrapper.findAll("button").find(button => button.text() === "重新读取")!.trigger("click");
       expect(snapshot).toHaveBeenCalledTimes(2);
 
       const deleting = store.deleteSelected();
       rejectRead(new Error("session no longer available"));
+      rejectApprovals(new Error("session no longer available"));
       await flushPromises();
       expect(wrapper.text()).not.toContain(error);
+      const permissionError = "暂时无法同步权限或审批";
+      expect(wrapper.text()).not.toContain(permissionError);
+      expect(wrapper.get(".permission-trigger").text()).toBe("权限审批");
+      expect(wrapper.get(".permission-trigger").attributes("disabled")).toBeDefined();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(get).toHaveBeenCalledOnce();
+      expect(approvals).toHaveBeenCalledOnce();
       acceptDelete(pending);
       await deleting;
       await vi.advanceTimersByTimeAsync(3_000);
       expect(check).toHaveBeenCalledWith(store.context!.contextId, pending.operationId);
+      expect(get).toHaveBeenCalledOnce();
+      expect(approvals).toHaveBeenCalledOnce();
       expect(snapshot).toHaveBeenCalledTimes(2);
+      expect(wrapper.text()).not.toContain(permissionError);
       expect(wrapper.text()).not.toContain(error);
       expect(wrapper.text()).not.toContain("正在永久删除任务");
       expect(wrapper.text()).not.toContain("检查删除状态");
@@ -3062,8 +3081,50 @@ describe("FEAT-126 ChatPage", () => {
     } finally { wrapper.unmount(); await store.dispose(); }
   });
 
-  it("retries an already confirmed deletion after its automatic retry budget is exhausted", async () => {
+  it("resumes permission checks if a delete request fails before cleanup starts", async () => {
+    enableRuntimePermissions();
+    const get = vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "ask", busy: false, fullAccessConfirmed: false });
+    const approvals = vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([]);
+    vi.spyOn(chatClient, "deleteSession").mockRejectedValueOnce(new Error("delete unavailable"));
     const { wrapper, store } = await mountPage(`/chat/${SESSION_ID}`, true);
+    await expect(store.deleteSelected()).rejects.toThrow("delete unavailable");
+    await flushPromises();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(approvals).toHaveBeenCalledTimes(2);
+    expect(approvals).toHaveBeenLastCalledWith(store.context!.contextId, SESSION_ID);
+    expect(wrapper.get(".permission-trigger").attributes("disabled")).toBeUndefined();
+  });
+
+  it("waits for a matching live or new chat before reading its permissions", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    enableRuntimePermissions();
+    const get = vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "ask", busy: false, fullAccessConfirmed: false });
+    const approvals = vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([]);
+    const { wrapper, store, router } = await mountPage(`/chat/${SESSION_ID}`, true);
+    store.selectedAccessMode = "history-only";
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(get).toHaveBeenCalledOnce();
+    expect(approvals).toHaveBeenCalledOnce();
+    expect(wrapper.get(".permission-trigger").attributes("disabled")).toBeDefined();
+    await router.push("/chat");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(get).toHaveBeenCalledOnce();
+    store.selectedSessionId = null;
+    await flushPromises();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenLastCalledWith(store.context!.contextId, null);
+    expect(approvals).toHaveBeenCalledOnce();
+    expect(wrapper.get(".permission-trigger").attributes("disabled")).toBeUndefined();
+  });
+
+  it("retries an already confirmed deletion after its automatic retry budget is exhausted", async () => {
+    enableRuntimePermissions();
+    vi.spyOn(runtimePermissionClient, "get").mockResolvedValue({ mode: "ask", busy: false, fullAccessConfirmed: false });
+    vi.spyOn(runtimePermissionClient, "approvals").mockResolvedValue([{
+      id: PROJECT_ID, kind: "command", summary: "git status", scope: "", reason: "查看工作区", status: "pending",
+    }]);
+    const { wrapper, store } = await mountPage(`/chat/${SESSION_ID}`, true);
+    expect(wrapper.find(".runtime-approvals").exists()).toBe(true);
     store.cleanupStatus = { operationId: "019c1a00-0000-7000-8000-000000000007",
       desktopState: "incomplete", hostState: "incomplete", runtimeState: "incomplete",
       outcomeCode: "retry_limit_exceeded", lastErrorCode: "cleanup_protocol_failure",
@@ -3071,6 +3132,8 @@ describe("FEAT-126 ChatPage", () => {
     const retry = vi.spyOn(store, "deleteSelected").mockResolvedValue(null);
     const check = vi.spyOn(store, "refreshSelectedCleanup").mockResolvedValue(null);
     await flushPromises();
+    expect(wrapper.find(".runtime-approvals").exists()).toBe(false);
+    expect(wrapper.text()).toContain("任务删除尚未完成");
     const button = wrapper.findAll("button").find(button => button.text() === "重新尝试删除");
     expect(button).toBeDefined();
     await button!.trigger("click");

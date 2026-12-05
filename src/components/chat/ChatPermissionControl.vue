@@ -6,10 +6,10 @@ import type { ReviewableAction } from "../../domain/runtime-approval-presentatio
 import type { YjIconName } from "../../icons/registry";
 import YjIcon from "../yijie/YjIcon.vue";
 
-const props = defineProps<{
-  state: ChatPermissionState | null; disabled: boolean; saving: boolean;
+const props = withDefaults(defineProps<{
+  state: ChatPermissionState | null; disabled: boolean; saving: boolean; loading?: boolean;
   reviewActions?: readonly ReviewableAction[]; reviewNotice?: string | null; reviewBusy?: boolean;
-}>();
+}>(), { loading: true });
 const emit = defineEmits<{ select: [mode: PermissionMode, confirmFullAccess: boolean]; approveReviewed: [id: string] }>();
 const open = ref(false);
 const confirm = ref(false);
@@ -30,6 +30,7 @@ const options: { mode: PermissionMode; label: string; description: string; icon:
   { mode: "full", label: "完全访问", description: "允许任务访问本机文件和互联网", icon: "permissionAlert" },
 ];
 const selected = computed(() => options.find((o) => o.mode === props.state?.mode) ?? options[0]!);
+const emptyLabel = computed(() => props.loading ? "读取权限" : "权限审批");
 const blocked = computed(() => props.disabled || props.saving || !props.state || props.state.busy);
 const canOpenReview = computed(() => !!props.state && !props.saving && (!!props.reviewActions?.length || !!props.reviewNotice));
 const menuBlocked = computed(() => blocked.value && !canOpenReview.value);
@@ -132,9 +133,9 @@ function navigate(event: KeyboardEvent): void {
   <NPopover :to="overlay ?? false" v-model:show="open" trigger="click" placement="top-start" :disabled="menuBlocked" :show-arrow="false" raw>
     <template #trigger>
       <span class="chat-control-anchor">
-        <button ref="triggerElement" class="permission-trigger yj-control yj-control--pill" :class="{ 'is-full': state?.mode === 'full' }" type="button" :disabled="menuBlocked" :aria-label="`权限审批：${state ? selected.label : '读取中'}`" aria-haspopup="menu" :aria-expanded="open" @keydown.down.prevent="open = !menuBlocked" @keydown.esc="open = false">
+        <button ref="triggerElement" class="permission-trigger yj-control yj-control--pill" :class="{ 'is-full': state?.mode === 'full' }" type="button" :disabled="menuBlocked" :aria-label="state ? `权限审批：${selected.label}` : emptyLabel" aria-haspopup="menu" :aria-expanded="open" @keydown.down.prevent="open = !menuBlocked" @keydown.esc="open = false">
           <span class="permission-trigger-icon"><YjIcon :name="selected.icon" size="sm" :stroke-width="1.5" /></span>
-          <span class="permission-trigger-label">{{ saving ? '正在保存' : state ? selected.label : '读取权限' }}</span>
+          <span class="permission-trigger-label">{{ saving ? '正在保存' : state ? selected.label : emptyLabel }}</span>
           <YjIcon class="yj-control__chevron" name="chevronDown" size="xs" tone="muted" />
         </button>
       </span>
