@@ -46,7 +46,7 @@ const title = computed(() => {
         <div class="connector-details__actions">
           <NButton v-if="connector.actions.includes('reopen')" @click="$emit('action', 'reopen', connector.id)">重新打开连接页面</NButton>
           <NButton v-if="connector.actions.includes('cancel')" @click="$emit('action', 'cancel', connector.id)">取消操作</NButton>
-          <NButton v-if="primary" type="primary" block :loading="connector.busy && primary.action !== 'retry'" :disabled="connector.busy && primary.action !== 'retry'" @click="$emit('action', primary.action, connector.id)">{{ primary.label }}</NButton>
+          <NButton v-if="primary" type="primary" :bordered="false" block :loading="connector.busy && primary.action !== 'retry'" :disabled="connector.busy && primary.action !== 'retry'" @click="$emit('action', primary.action, connector.id)">{{ primary.label }}</NButton>
           <NButton v-if="connector.actions.includes('disable')" block :disabled="!canManage || connector.busy" @click="$emit('action', 'disable', connector.id)">停用连接器</NButton>
           <NButton v-if="!primary && !connector.actions.includes('disable') && !connector.busy" block @click="$emit('update:show', false)">知道了</NButton>
         </div>

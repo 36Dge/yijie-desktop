@@ -140,7 +140,7 @@ function navigate(event: KeyboardEvent) {
       <footer v-if="state.stage !== 'list'" class="shop-state-footer">
         <NButton v-if="state.stage === 'empty'" type="primary" :bordered="false" block data-primary @click="state.authorize">授权店铺<template #icon><YjIcon name="shield" size="sm" :stroke-width="1.5" /></template></NButton>
         <NButton v-else-if="state.stage === 'authorizing' || state.stage === 'linking'" quaternary data-primary @click="state.cancel">取消</NButton>
-        <template v-else-if="state.stage === 'success'"><NButton @click="state.showList">切换店铺</NButton><NButton type="primary" data-primary @click="setOpen(false)">继续对话</NButton></template>
+        <template v-else-if="state.stage === 'success'"><NButton @click="state.showList">切换店铺</NButton><NButton type="primary" :bordered="false" data-primary @click="setOpen(false)">继续对话</NButton></template>
         <template v-else-if="state.stage === 'expired'"><NButton @click="state.showList">选择其他</NButton><NButton type="primary" data-primary @click="state.authorize">重新授权</NButton></template>
         <template v-else><NButton @click="setOpen(false)">稍后再说</NButton><NButton type="primary" data-primary @click="state.retry">重试</NButton></template>
       </footer>
