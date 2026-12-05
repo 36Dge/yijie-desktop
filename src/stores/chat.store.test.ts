@@ -3058,6 +3058,51 @@ describe("chat view-model store", () => {
     expect(store.canSend).toBe(false);
   });
 
+  it("reopens a running turn larger than the live preview budget and accepts its next turn after completion", async () => {
+    const section = "分镜进度。".repeat(9_000);
+    let saved: NativeConversationViewEvent["view"] = {
+      sessionId: SESSION_A, turnId: TURN_A, runtimeThreadId: "runtime-thread", runtimeTurnId: "runtime-turn",
+      source: "native_observed", revision: "1", availability: "available", status: "inProgress",
+      statusSource: "runtime_notification", terminalObserved: false,
+      items: [0, 1, 2].map(ordinal => ({
+        ordinal, lastMethod: "item/completed",
+        item: { id: `step-${ordinal}`, type: "reasoning", availability: "available", content: [section] },
+      })),
+    };
+    const submit = vi.fn<ChatClient["submitTurn"]>(async (_ctx, sessionId, _text, operationId) =>
+      ({ sessionId, turnId: "019c1a00-0000-7000-8000-000000000088", operationId }));
+    const {client, emitNative} = fakeClient({
+      resyncSession: async (_ctx, id) => id === SESSION_A ? {...projection(id), history: artifactHistory()} : projection(id),
+      loadNativeHistory: async (_ctx, id) => ({ views: id === SESSION_A ? [saved] : [], submissions: [], remainingTurnIds: [], historyAvailability: "partial" }),
+      submitTurn: submit,
+    });
+    const store = createStore(client);
+    await store.bind(TENANT);
+    await store.selectSession(SESSION_A);
+    await store.selectSession(SESSION_B);
+    await store.selectSession(SESSION_A);
+    expect(store.lastErrorCode).toBeNull();
+    expect(store.liveTurnStatus).toBe("streaming");
+    expect(store.canSend).toBe(false);
+    expect(store.nativeLiveTurnId).toBeNull();
+    const full = Object.values(store.conversationState.items).filter(i => i.kind === "reasoning");
+    expect(full.flatMap(i => i.contentBlocks.map(b => "text" in b ? b.text : ""))).toEqual([section, section, section]);
+    const preview = store.liveReasoning.map(part => part.text).join("");
+    expect(preview.length).toBeGreaterThan(0);
+    expect(new TextEncoder().encode(preview).length).toBeLessThanOrEqual(256 * 1024);
+    expect(preview).not.toContain("�");
+    const push = () => emitNative({schemaVersion: 7, contextId: CONTEXT, sessionId: SESSION_A, subscriptionId: LOCAL_SUBSCRIPTION_A, view: saved});
+    saved = {...saved, revision: "2"};
+    push();
+    expect(store.phase).toBe("streaming");
+    expect(store.nativeLiveTurnId).toBe(TURN_A);
+    saved = {...saved, revision: "3", terminalObserved: true, status: "completed"};
+    push();
+    await vi.waitFor(() => expect(store.canSend).toBe(true));
+    await store.submitTurn("继续核对分镜");
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it("uses late native item snapshots without rereading an already terminal thread", async () => {
     const resyncSession = vi.fn<ChatClient["resyncSession"]>(async () => ({...projection(SESSION_A),history:artifactHistory()}));
     let saved: NativeConversationViewEvent["view"] = {sessionId:SESSION_A,turnId:TURN_A,

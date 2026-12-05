@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, provide, ref, useId, watch } from "vue";
+import { computed, inject, provide, ref, useId, useTemplateRef, watch } from "vue";
 import type { ConversationTimelineItemViewModel, ConversationTimelineTurnViewModel, ConversationTimelineProgressViewModel, ConversationTimelineNoticeViewModel, ConversationTimelineArtifactReferenceContentBlock, ConversationTimelineAttachmentReferenceContentBlock } from "../../domain/conversation-timeline";
 import type { SelectedChatSkill } from "../../domain/chat-skills";
 import type { YjIconName } from "../../icons/registry";
@@ -18,7 +18,7 @@ import ChatTurnPlan from "./ChatTurnPlan.vue";
 import ChatTraceNotices from "./ChatTraceNotices.vue";
 import ChatThinkingIndicator from "./ChatThinkingIndicator.vue";
 import ChatDeepThinking from "./ChatDeepThinking.vue";
-import { conversationReasoningSummary, projectedReasoningItems } from "../../domain/conversation-reasoning-summary";
+import { conversationReasoningSummary, projectedReasoningItems, reasoningRecordNotice } from "../../domain/conversation-reasoning-summary";
 import { useActivitySummary } from "./useActivitySummary";
 import type { ChatTimelineDisclosureChange } from "./ChatTimelineItemShell.vue";
 import type { ChatApprovalDecisionChange, ChatApprovalTransientState } from "./ChatCommandItem.vue";
@@ -60,6 +60,10 @@ const answerStarted = computed(() => choices.has(`${props.turn.identity}:final-s
 const nativeLiveProgress = computed(() => traceIsLive(props.turn));
 const reasoningSummary = computed(() => conversationReasoningSummary(props.turn, nativeLiveProgress.value));
 const providerContent = computed(() => projectedReasoningItems(props.turn, "content"));
+const reasoningNotice = computed(() => reasoningRecordNotice(props.turn));
+function reasoningIsLive(items: readonly ConversationTimelineItemViewModel[]) {
+  return nativeLiveProgress.value && items.some(item => item.busy);
+}
 const contentId = computed(() => `${props.turn.identity}:reasoning-content`);
 const hasProcess = computed(() => Boolean(props.turn.plan || ((answerStarted.value || completedAnswerId.value) && (reasoningSummary.value || providerContent.value.length))) || nodes.value.some(isProcess));
 const reasoningHeader = useActivitySummary(computed(() => ({
@@ -91,6 +95,9 @@ const processExpanded = computed(() => choices.get(processChoiceKey.value, false
 const summaryVisible = computed(() => !hasProcess.value || processExpanded.value);
 const currentStatus = computed(() => traceCurrentStatus(props.turn, props.hasDeliveredArtifact));
 const stopped = computed(() => props.turn.domainStatus === "failed" || props.turn.domainStatus === "interrupted");
+const publicRows = useTemplateRef<InstanceType<typeof ChatActivityRow>[]>("publicRows");
+const canShowArtifacts = computed(() => (props.turn.domainStatus === "completed" || stopped.value) &&
+  !publicRows.value?.some(row => row.answerRevealPending));
 const plan = computed(() => props.turn.plan ? {...props.turn.plan, defaultExpanded: false} : null);
 const processControls = computed(() => [
   ...nodes.value.filter(isProcess).map(node => `${processId}-${encodeURIComponent(node.identity)}`),
@@ -108,9 +115,13 @@ const entries = computed(() => {
     // A real public opening leads the process. This is a reading placement only:
     // unknown phases and the source Item order remain unchanged, and a final-only
     // history keeps its existing summary-before-answer layout.
-    const firstPublic = list.findIndex(node => node.kind === "message" && node.item.kind === "assistant_message" &&
-      node.item.contentBlocks.some(block => (block.type === "text" || block.type === "code") && block.text.trim()));
-    const opening = list[firstPublic];
+    const messageOf = (node: (typeof list)[number] | undefined) => node?.kind === "output" ? node.answer : node?.kind === "message" ? node : null;
+    const firstPublic = list.findIndex(node => {
+      const message = messageOf(node);
+      return message?.item.kind === "assistant_message" && message.item.contentBlocks.some(block =>
+        (block.type === "text" || block.type === "code") && block.text.trim());
+    });
+    const opening = messageOf(list[firstPublic]);
     const afterOpening = opening?.kind === "message" && (opening.item.presentation === "commentary" || opening.process);
     const at = afterOpening ? firstPublic + 1 : index + 1;
     if (providerContent.value.length) list.splice(at, 0, {kind: "provider-content", identity: contentId.value});
@@ -152,7 +163,8 @@ const slots = defineSlots<{
 function turnStatusLabel(turn: ConversationTimelineTurnViewModel): string {
   if (turn.diagnostic === "native_format_unsupported") return "历史记录暂不可读";
   if (["queued", "in_progress", "waiting_approval"].includes(turn.domainStatus) && turn.source === "legacy_archive") return "旧版记录，当前执行状态未确认";
-  if (turn.source === "native_observed" && turn.domainStatus === "in_progress" && !turn.liveObserved) return "上次记录为进行中，当前进度待确认";
+  if ((turn.source === "native_observed" || turn.source === "native_rebuilt") &&
+    turn.domainStatus === "in_progress" && !traceIsLive(turn)) return "上次记录为进行中，当前进度待确认";
   if (turn.source === "local_submission") {
     if (turn.submissionStatus === "failed") return "提交失败";
     if (turn.submissionStatus === "uncertain") return "提交结果待确认";
@@ -259,7 +271,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
       </span>
     </header>
 
-    <ol v-if="nodes.length || timingObserved || plan || preloading || reasoningSummary || providerContent.length" class="chat-turn-group__items" aria-label="本轮对话内容">
+    <ol v-if="nodes.length || timingObserved || plan || preloading || reasoningSummary || providerContent.length || reasoningNotice" class="chat-turn-group__items" aria-label="本轮对话内容">
       <template v-for="node in entries" :key="node.identity">
         <li v-if="node.kind === 'timing' && skillToolNotice" class="chat-turn-group__skill-tools">
           <span role="status" aria-label="技能使用条件">{{ skillToolNotice }}</span>
@@ -273,19 +285,20 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
         </li>
         <li v-else-if="node.kind === 'reasoning-summary' && reasoningSummary" v-show="summaryVisible" :id="`${processId}-reasoning`" class="chat-turn-group__reasoning-summary">
           <ChatDeepThinking :item="reasoningSummary.items[0]!" :items="reasoningSummary.items" :disclosure-identity="reasoningSummary.identity"
-            label="思考摘要" :heading="reasoningHeader.heading" :expanded="reasoningExpanded" :visible="summaryVisible" :live="nativeLiveProgress"
-            :thinking="reasoningHeader.state === 'thinking'" :state-message="reasoningSummary.stateMessage" @disclosure-change="toggleReasoning" />
+            label="思考摘要" :heading="reasoningHeader.heading" :expanded="reasoningExpanded" :visible="summaryVisible" :live="reasoningIsLive(reasoningSummary.items)"
+            :thinking="reasoningHeader.state === 'thinking'" :state-message="null" @disclosure-change="toggleReasoning" />
         </li>
         <li v-else-if="node.kind === 'provider-content' && providerContent.length" v-show="summaryVisible" :id="`${processId}-provider-content`" class="chat-turn-group__reasoning-summary">
           <ChatDeepThinking :item="providerContent[0]!" :items="providerContent" :disclosure-identity="contentId" label="思考原文"
-            :expanded="choices.get(contentId, false)" :visible="summaryVisible" :live="nativeLiveProgress"
+            :expanded="choices.get(contentId, false)" :visible="summaryVisible" :live="reasoningIsLive(providerContent)"
             :state-message="null" @disclosure-change="toggleReasoning" />
         </li>
         <li v-else-if="node.kind === 'plan' && plan" v-show="processExpanded" :id="`${processId}-plan`" @focusin="preserveProcess" @pointerdown="preserveProcess">
           <ChatTurnPlan :plan="plan" :ended="['completed', 'failed', 'interrupted'].includes(turn.domainStatus)" />
         </li>
-        <li v-else-if="node.kind === 'output'" class="chat-turn-group__item chat-turn-group__item--output">
-          <ChatTurnOutput :output="node" :turn="turn" :completed-answer-id="completedAnswerId">
+        <li v-else-if="node.kind === 'output' && (node.answer || canShowArtifacts)" class="chat-turn-group__item"
+          :class="node.answer ? `chat-turn-group__item--${node.answer.item.presentation}` : 'chat-turn-group__item--output'">
+          <ChatTurnOutput :output="node" :turn="turn" :completed-answer-id="completedAnswerId" :can-show-artifacts="canShowArtifacts">
             <template v-if="slots['structured-answer']" #structured-answer="scope"><slot name="structured-answer" v-bind="scope" /></template>
             <template v-if="slots['artifact-reference']" #artifact-reference="scope"><slot name="artifact-reference" v-bind="scope" /></template>
             <template v-if="slots['attachment-reference']" #attachment-reference="scope"><slot name="attachment-reference" v-bind="scope" /></template>
@@ -299,7 +312,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
               <ChatActivityRow :item="item" :activity-entry="entry" :turn="turn" process-presentation :visible="visible" :can-decide-approvals="canDecideApprovals" :approval-authority-revision="approvalAuthorityRevision" :approval-transients="approvalTransients" @disclosure-change="forwardDisclosure" @approval-decision="emit('approval-decision', $event)" />
             </template>
           </ChatActivityGroup>
-          <ChatActivityRow v-else :search-calls="node.searchCalls" :item="node.item" :turn="turn" :answer-candidate="node.answerCandidate" :completed-answer-id="completedAnswerId" :process-presentation="node.process" :visible="!isProcess(node) || processExpanded" :skill-catalog="skillCatalog" :connector-names="connectorNames" :can-decide-approvals="canDecideApprovals" :approval-authority-revision="approvalAuthorityRevision" :approval-transients="approvalTransients" @disclosure-change="forwardDisclosure" @approval-decision="emit('approval-decision', $event)">
+          <ChatActivityRow v-else ref="publicRows" :search-calls="node.searchCalls" :item="node.item" :turn="turn" :answer-candidate="node.answerCandidate" :completed-answer-id="completedAnswerId" :process-presentation="node.process" :visible="!isProcess(node) || processExpanded" :skill-catalog="skillCatalog" :connector-names="connectorNames" :can-decide-approvals="canDecideApprovals" :approval-authority-revision="approvalAuthorityRevision" :approval-transients="approvalTransients" @disclosure-change="forwardDisclosure" @approval-decision="emit('approval-decision', $event)">
             <template v-if="slots['structured-answer']" #structured-answer="slotProps"><slot name="structured-answer" v-bind="slotProps" /></template>
 <template v-if="slots['legacy-records']" #legacy-records="slotProps"><slot name="legacy-records" v-bind="slotProps" /></template>
 <template v-if="slots['artifact-reference']" #artifact-reference="slotProps"><slot name="artifact-reference" v-bind="slotProps" /></template>
@@ -311,6 +324,9 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
             <summary>相同进度记录（{{ node.commentaryOccurrences.length }} 条）</summary>
             <ol><li v-for="occurrence in node.commentaryOccurrences" :key="occurrence.identity">本轮第 {{ occurrence.ordinal + 1 }} 项</li></ol>
           </details>
+        </li>
+        <li v-if="node.kind === 'timing' && reasoningNotice">
+          <p class="chat-turn-group__reasoning-note" role="note">{{ reasoningNotice }}</p>
         </li>
       </template>
     </ol>
@@ -401,6 +417,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
 }
 
 .chat-turn-group__skill-tools,
+.chat-turn-group__reasoning-note,
 .chat-turn-group__turn-state {
   margin: var(--yj-space-0);
   color: var(--yj-color-text-secondary);

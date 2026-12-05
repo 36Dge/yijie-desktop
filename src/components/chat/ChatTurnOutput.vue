@@ -1,24 +1,27 @@
 <script setup lang="ts">
-import { useTemplateRef } from "vue";
+import { computed, useTemplateRef } from "vue";
 import type { ConversationTurnOutput } from "../../domain/conversation-turn-output";
 import type { ConversationTimelineTurnViewModel } from "../../domain/conversation-timeline";
 import ChatActivityRow from "./ChatActivityRow.vue";
 
-defineProps<{ output: ConversationTurnOutput; turn: ConversationTimelineTurnViewModel; completedAnswerId?: string }>();
+const props = defineProps<{ output: ConversationTurnOutput; turn: ConversationTimelineTurnViewModel; completedAnswerId?: string; canShowArtifacts: boolean }>();
 const slots = defineSlots<InstanceType<typeof ChatActivityRow>["$slots"]>();
 const answerRow = useTemplateRef<InstanceType<typeof ChatActivityRow>>("answerRow");
+const artifactsVisible = computed(() => props.output.artifacts.length > 0 && props.canShowArtifacts &&
+  (!props.output.answer || answerRow.value?.answerRevealPending === false));
 </script>
 
 <template>
-  <section class="chat-turn-output" :aria-label="output.answer ? '模型回答与生成内容' : '生成内容'">
+  <section class="chat-turn-output" :aria-label="artifactsVisible ? (output.answer ? '模型回答与生成内容' : '生成内容') : undefined">
     <div class="chat-turn-output__body">
       <ChatActivityRow v-if="output.answer" :key="output.answer.identity" ref="answerRow" :item="output.answer.item" :turn="turn" :answer-candidate="output.answer.answerCandidate" :completed-answer-id="completedAnswerId">
         <template v-if="slots['structured-answer']" #structured-answer="scope"><slot name="structured-answer" v-bind="scope" /></template>
         <template v-if="slots['artifact-reference']" #artifact-reference="scope"><slot name="artifact-reference" v-bind="scope" /></template>
         <template v-if="slots['attachment-reference']" #attachment-reference="scope"><slot name="attachment-reference" v-bind="scope" /></template>
         <template v-if="slots['code-actions']" #code-actions="scope"><slot name="code-actions" v-bind="scope" /></template>
+        <template v-if="!output.artifacts.length && slots['item-actions']" #item-actions="scope"><slot name="item-actions" v-bind="scope" /></template>
       </ChatActivityRow>
-      <div class="chat-turn-output__artifacts">
+      <div v-if="artifactsVisible" class="chat-turn-output__artifacts">
         <ChatActivityRow v-for="node in output.artifacts" :key="node.identity" :item="node.item" :turn="turn">
           <template v-if="slots['artifact-reference']" #artifact-reference="scope"><slot name="artifact-reference" v-bind="scope" /></template>
           <template v-if="slots['attachment-reference']" #attachment-reference="scope"><slot name="attachment-reference" v-bind="scope" /></template>
@@ -27,7 +30,7 @@ const answerRow = useTemplateRef<InstanceType<typeof ChatActivityRow>>("answerRo
         </ChatActivityRow>
       </div>
     </div>
-    <div v-if="output.answer && slots['item-actions'] && answerRow?.actionsVisible"
+    <div v-if="artifactsVisible && output.answer && slots['item-actions'] && answerRow?.actionsVisible"
       class="chat-turn-output__actions" role="group" aria-label="模型回答操作">
       <slot name="item-actions" :item="output.answer.item" />
     </div>

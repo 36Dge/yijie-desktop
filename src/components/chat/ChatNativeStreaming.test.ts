@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
 import { h } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import type { NativeConversationView } from "../../api/generated/native-conversation-private.gen";
 import { composeConversationView, type ConversationSnapshot } from "../../domain/conversation-view";
 import { selectConversationTimeline } from "../../domain/conversation-timeline";
@@ -11,6 +12,12 @@ import { copyableTimelineItemText } from "../../domain/conversation-timeline-cop
 import ChatTimeline from "./ChatTimeline.vue";
 import ChatDeepThinking from "./ChatDeepThinking.vue";
 import ChatCopyAction from "./ChatCopyAction.vue";
+
+beforeEach(() => { setActivePinia(createPinia()); });
+afterEach(() => { setActivePinia(undefined); });
+
+const originalSection = 'article[aria-label="思考原文"]';
+const originalPanel = '[role="region"][aria-label="思考原文内容"]';
 
 const archive: ConversationSnapshot = {
   threads: [{threadId: "session", status: "ready"}],
@@ -243,14 +250,30 @@ describe("FEAT-134 native streaming presentation", () => {
     expect(wrapper.get('[aria-label="思考摘要"]').text()).toContain("只有摘要");
   });
 
-  it.each(["completed", "interrupted", "failed"] as const)("stops busy UI after %s without sealing the Item", status => {
+  it.each(["completed", "interrupted", "failed"] as const)("stops busy UI after %s without sealing the Item", async status => {
     const view = frozen(native({status, terminalObserved: true}));
     const projected = timeline(view, "turn");
     expect(projected.turns[0]!.items[0]).toMatchObject({domainStatus: "streaming", reasoning: {status: "in_progress"}, busy: false});
-    const wrapper = mount(ChatTimeline, {props: {timeline: projected}});
-    expect(wrapper.find('.chat-deep-thinking').exists()).toBe(false);
+    const wrapper = mount(ChatTimeline, {attachTo: document.body, props: {timeline: projected}});
+    const original = wrapper.get(originalSection);
+    expect(original.attributes("aria-busy")).toBe("false");
+    expect(original.get("button").attributes("aria-expanded")).toBe("false");
+    expect(wrapper.find(".chat-thinking--active").exists()).toBe(false);
+    expect(wrapper.find('article[aria-label="思考摘要"]').exists()).toBe(false);
+    expect(wrapper.get(".chat-turn-group__reasoning-note").text()).toBe("本轮已结束，有思考记录缺少结束标记。");
+    const outcome = wrapper.find(".chat-turn-group__turn-state");
+    if (status === "completed") expect(outcome.exists()).toBe(false);
+    else expect(outcome.text()).toBe(status === "interrupted" ? "这次回复已停止。" : "这次回复未能完成，可以再试一次。");
+    await original.get("button").trigger("click");
+    expect(original.get(originalPanel).isVisible()).toBe(true);
+    expect(original.get(originalPanel).text()).toContain("普通正文");
     expect(projected.turns[0]!.items[0]!.activityLabel).toContain("本轮已结束，未观察到该项结束记录");
     expect(view.items[0]!.lastMethod).toBe("item/started");
+    await wrapper.setProps({timeline: timeline({...view, revision: "2", items: [{...view.items[0]!, lastMethod: "item/completed"}]})});
+    expect(wrapper.find(".chat-turn-group__reasoning-note").exists()).toBe(false);
+    expect(wrapper.get(originalSection).attributes("aria-busy")).toBe("false");
+    expect(wrapper.get(originalPanel).isVisible()).toBe(true);
+    wrapper.unmount();
   });
 
   it("requires a current live observation, not just saved in-progress state", () => {
@@ -262,17 +285,28 @@ describe("FEAT-134 native streaming presentation", () => {
     expect(timeline({...view, availability: "partial", diagnostic: "stream_gap"}, "turn").turns[0]!.items[0]!.busy).toBe(false);
   });
 
-  it("preserves item availability and thread diagnostics without displaying a thread warning", () => {
+  it("preserves item availability and thread diagnostics without displaying a thread warning", async () => {
     const base = native();
     const projected = timeline({...base, diagnostic: "display_limit", items: [{...base.items[0]!, item: {...base.items[0]!.item, availability: "partial"}}]}, "turn");
     expect(projected.turns[0]!.notices).toEqual([]);
     expect(projected.notices[0]).toMatchObject({source: "thread_notice", diagnostic: "display_limit"});
-    const wrapper = mount(ChatTimeline, {props: {timeline: projected}});
+    const wrapper = mount(ChatTimeline, {attachTo: document.body, props: {timeline: projected}});
     expect(wrapper.text()).not.toContain("显示内容达到容量限制");
     expect(projected.turns[0]!.items[0]!.availability).toBe("partial");
-    expect(wrapper.find('.chat-deep-thinking').exists()).toBe(false);
+    expect(wrapper.get(".chat-turn-group__status").text()).toContain("当前进度待确认");
+    expect(wrapper.get(".chat-turn-group__reasoning-note").text()).toBe("思考记录不完整。");
+    expect(wrapper.find(".chat-thinking--active").exists()).toBe(false);
+    const original = wrapper.get(originalSection);
+    expect(original.attributes("aria-busy")).toBe("false");
+    await original.get("button").trigger("click");
+    expect(original.get(originalPanel).isVisible()).toBe(true);
+    expect(original.get(originalPanel).text()).toContain("普通正文");
+    await wrapper.setProps({timeline: timeline({...base, revision: "2", diagnostic: "display_limit"}, "turn")});
+    expect(wrapper.find(".chat-turn-group__reasoning-note").exists()).toBe(false);
+    expect(wrapper.get(".chat-turn-group__status").text()).toContain("当前进度待确认");
     const unknown = timeline({...base, diagnostic: "unrecognized-provider-detail"});
     expect(JSON.stringify(unknown)).not.toContain("unrecognized-provider-detail");
+    wrapper.unmount();
   });
 
   it.each(["x", "", "完全不同的最终正文"])("renders the native final verbatim: %j", text => {
@@ -303,13 +337,28 @@ it.each([undefined, "final_answer"] as const)("moves from thinking to timed stre
   expect(wrapper.get('.chat-turn-group__timing').text()).toBe("执行 2s");
   expect(wrapper.find('.chat-turn-group__process-toggle').exists()).toBe(false);
   expect(wrapper.get('.chat-turn-group__progress').text()).toBe('正在思考');
+  const original = wrapper.get(originalSection);
+  expect(original.attributes("aria-busy")).toBe("true");
+  await original.get("button").trigger("click");
+  expect(original.get(originalPanel).isVisible()).toBe(true);
   const answer: NativeConversationView = {...process, revision: "3", items: [...process.items.map(entry => ({...entry, lastMethod: "item/completed" as const})), {
     ordinal: 2, lastMethod: "item/started", item: {id: "answer", type: "agentMessage", text: "**开始回答**", availability: "available", ...(phase ? {phase} : {})},
   }]};
   await wrapper.setProps({timeline: timeline(answer, "turn")});
-  expect(wrapper.find('.chat-deep-thinking').exists()).toBe(false);
-  expect(wrapper.find('.chat-turn-group__progress .chat-execution-progress').exists()).toBe(false);
-  expect(wrapper.find('.chat-turn-group__timing button').exists()).toBe(false);
+  expect(original.attributes("aria-busy")).toBe("false");
+  expect(wrapper.find('.chat-thinking--active').exists()).toBe(false);
+  expect(original.isVisible()).toBe(phase === undefined);
+  const processToggle = wrapper.find('.chat-turn-group__process-toggle');
+  if (phase === "final_answer") {
+    expect(processToggle.attributes("aria-expanded")).toBe("false");
+    await processToggle.trigger("click");
+  } else {
+    expect(processToggle.exists()).toBe(false);
+  }
+  expect(original.get("button").attributes("aria-expanded")).toBe("true");
+  expect(original.get(originalPanel).isVisible()).toBe(true);
+  expect(original.get(originalPanel).text()).toContain("检查已有信息");
+  expect(answer.items[2]!.item.phase).toBe(phase);
   await vi.waitFor(() => expect(wrapper.get('[aria-label="模型回答"] strong').text()).toBe("开始回答"));
   expect(wrapper.find('.chat-timeline-item-shell__header').exists()).toBe(false);
   expect(wrapper.get('[aria-label="模型回答"]').attributes('aria-busy')).toBe("true");

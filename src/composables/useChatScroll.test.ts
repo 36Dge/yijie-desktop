@@ -75,6 +75,7 @@ describe("useChatScroll", () => {
 
   it("follows at 48px and shows the bottom control only beyond 160px", async () => {
     const wrapper = mount(Harness);
+    await nextTick();
     const element = wrapper.get("div").element as HTMLElement;
     let scrollTop = 552;
     Object.defineProperties(element, {
@@ -87,8 +88,10 @@ describe("useChatScroll", () => {
     expect(wrapper.vm.following).toBe(true);
     expect(wrapper.vm.showBottomButton).toBe(false);
 
+    element.dispatchEvent(new Event("pointerdown"));
     scrollTop = 439;
     wrapper.vm.update();
+    document.dispatchEvent(new Event("pointerup"));
     expect(wrapper.vm.following).toBe(false);
     expect(wrapper.vm.showBottomButton).toBe(true);
   });
@@ -182,6 +185,38 @@ describe("useChatScroll", () => {
 });
 
 
+it("keeps each new line at the bottom before paint and leaves a reader who scrolled up in place", async () => {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: () => void) {}
+    observe(element: Element) { observers.set(element, this.callback); }
+    disconnect() {}
+  });
+  const wrapper = mount(defineComponent({
+    setup() {
+      const viewport = ref<HTMLElement | null>(null), content = ref<HTMLElement | null>(null);
+      return {viewport, content, ...useChatScroll(viewport, content)};
+    },
+    template: '<div ref="viewport"><section ref="content"/></div>',
+  }));
+  await nextTick();
+  const viewport = wrapper.get("div").element as HTMLElement;
+  const resized = observers.get(wrapper.get("section").element)!;
+  let height = 1000;
+  Object.defineProperties(viewport, {scrollHeight: {get: () => height}, clientHeight: {value: 400}});
+  viewport.scrollTop = 600;
+  wrapper.vm.update();
+  height += 26;
+  resized();
+  expect(viewport.scrollTop).toBe(626);
+  viewport.dispatchEvent(new WheelEvent("wheel", {deltaY: -20}));
+  viewport.scrollTop = 590;
+  height += 26;
+  resized();
+  expect(viewport.scrollTop).toBe(590);
+  wrapper.unmount();
+});
+
 it("coalesces automatic follow into one frame and cancels it on upward reading input", async () => {
   const callbacks = new Map<number, FrameRequestCallback>(); let id = 0;
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callbacks.set(++id, callback); return id; });
@@ -213,6 +248,32 @@ it("coalesces automatic follow into one frame and cancels it on upward reading i
 });
 
 
+it("retains follow intent across layout-driven scroll events while the live turn grows and folds", async () => {
+  const wrapper = mount(Harness); await nextTick();
+  const element = wrapper.get("div").element as HTMLElement;
+  let height = 1100;
+  Object.defineProperties(element, {scrollHeight: {get: () => height}, clientHeight: {value: 400}});
+  element.scrollTop = 700;
+  wrapper.vm.update();
+  height += 320;
+  element.scrollTop += 12;
+  wrapper.vm.update();
+  expect(wrapper.vm.following).toBe(true);
+  height -= 125;
+  element.scrollTop -= 60;
+  wrapper.vm.update();
+  expect(wrapper.vm.following).toBe(true);
+  await nextTick();
+  element.scrollTop -= 60;
+  wrapper.vm.update(new Event("scroll"));
+  expect(wrapper.vm.following).toBe(true);
+  await nextTick();
+  expect(element.scrollTop).toBe(height - element.clientHeight);
+  element.dispatchEvent(new WheelEvent("wheel", {deltaY: -5}));
+  expect(wrapper.vm.following).toBe(false);
+  wrapper.unmount();
+});
+
 it("keeps following while explicit smooth navigation is still far from the bottom", async () => {
   const wrapper = mount(Harness); await nextTick();
   const element = wrapper.get("div").element as HTMLElement;
@@ -221,7 +282,7 @@ it("keeps following while explicit smooth navigation is still far from the botto
     scrollHeight: {configurable: true, value: 2400}, clientHeight: {configurable: true, value: 400},
     scrollTop: {configurable: true, get: () => top}, scrollTo: {configurable: true, value: vi.fn()},
   });
-  wrapper.vm.scrollToBottom(); top = 200; wrapper.vm.update();
+  wrapper.vm.scrollToBottom(true); top = 200; wrapper.vm.update();
   expect(wrapper.vm.following).toBe(true);
   element.dispatchEvent(new WheelEvent("wheel", {deltaY: -10}));
   expect(wrapper.vm.following).toBe(false);

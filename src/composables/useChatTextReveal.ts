@@ -3,7 +3,7 @@ import { createChatTextReveal, type TextRevealFrame } from "../domain/chat-text-
 import { browserFrameProjectionScheduler } from "../domain/frame-batched-projection";
 
 export interface ChatTextRevealContext { readonly frame: Readonly<Ref<TextRevealFrame>> }
-export const liveAnswerArrivalKey: InjectionKey<(target: {sessionId: string; turnId: string; itemId: string}) => boolean> = Symbol("live-answer-arrival");
+export const liveAnswerArrivalKey: InjectionKey<(target: {sessionId: string; turnId: string; itemId: string}, publicAnswer?: boolean) => boolean> = Symbol("live-answer-arrival");
 export const chatTextRevealKey: InjectionKey<ChatTextRevealContext> = Symbol("chat-text-reveal");
 
 export function useChatTextReveal(text: () => string, live: () => boolean, animate: () => boolean, root: Ref<HTMLElement | null>, liveArrival = false): ChatTextRevealContext {

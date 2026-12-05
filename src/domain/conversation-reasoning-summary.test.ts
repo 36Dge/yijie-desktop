@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { traceItem, traceTurn } from "./conversation-activity-fixtures";
-import { conversationReasoningSummary, reasoningSummaryIsCurrent } from "./conversation-reasoning-summary";
-import { conversationActivityPresentation } from "./conversation-activity-presentation";
+import { conversationReasoningSummary, reasoningRecordNotice, reasoningSummaryIsCurrent } from "./conversation-reasoning-summary";
+import { conversationActivityPresentation, traceCurrentStatus } from "./conversation-activity-presentation";
 
 const reasoning = (id: string, summary: string[], content: string[] = []) => traceItem(id, "reasoning", {summary, content});
 
@@ -12,7 +12,8 @@ describe("native reasoning summary reading", () => {
     ["第一行\n最后的 **可读摘要**", "最后的 可读摘要"],
     ["```text\n# 代码中的标题\n```\n\n正常说明", "正常说明"],
   ])("derives a readable heading from allowed summary: %s", (summary, heading) => {
-    expect(conversationReasoningSummary(traceTurn([reasoning("r", [summary])], true), true)).toMatchObject({state: "thinking", heading});
+    const item = {...reasoning("r", [summary]), status: "inProgress" as const};
+    expect(conversationReasoningSummary(traceTurn([item], true), true)).toMatchObject({state: "thinking", heading});
   });
 
   it("keeps raw content out and preserves separate native identities and equal summary text", () => {
@@ -34,12 +35,30 @@ describe("native reasoning summary reading", () => {
   });
 
   it("keeps reasoning out of tool boundaries and counts while retaining one turn summary", () => {
-    const turn = traceTurn(Array.from({length: 32}, (_, i) => [traceItem(`s${i}`, "webSearch", {webSearch: {action: "search", queries: ["普通资料"]}}), reasoning(`r${i}`, [`阶段 ${i}`])]).flat(), true);
+    const items = Array.from({length: 32}, (_, i) => [traceItem(`s${i}`, "webSearch", {webSearch: {action: "search", queries: ["普通资料"]}}),
+      {...reasoning(`r${i}`, [`阶段 ${i}`]), status: i === 31 ? "inProgress" as const : "completed" as const}]).flat();
+    const turn = traceTurn(items, true);
     const nodes = conversationActivityPresentation(turn);
     expect(nodes).toHaveLength(1);
     expect(nodes[0]?.kind === "activity" && nodes[0].group.entries.length).toBe(32);
     expect(conversationReasoningSummary(turn, true)?.items).toHaveLength(32);
     expect(nodes[0]?.kind === "activity" && nodes[0].group.state.kind).toBe("summary");
+  });
+
+  it("stops reporting thinking for a completed reasoning item while the turn waits for more output", () => {
+    for (const item of [reasoning("r", ["已收到的摘要"]), reasoning("r", [], ["已收到的原文"])]) {
+      const turn = traceTurn([item], true);
+      expect(reasoningSummaryIsCurrent(turn)).toBe(false);
+      expect(traceCurrentStatus(turn)).toBe("等待模型继续输出");
+    }
+  });
+
+  it("reports incomplete records once across sources and clears each condition when its evidence arrives", () => {
+    const partial = {...reasoning("both", ["摘要"], ["原文"]), availability: "partial" as const};
+    const open = {...reasoning("empty", []), status: "inProgress" as const};
+    expect(reasoningRecordNotice(traceTurn([partial, open]))).toBe("本轮已结束，有思考记录缺少结束标记。思考记录不完整。");
+    expect(reasoningRecordNotice(traceTurn([partial, reasoning("empty", [])]))).toBe("思考记录不完整。");
+    expect(reasoningRecordNotice(traceTurn([reasoning("both", ["摘要"], ["原文"])]))).toBe("");
   });
 
   it("gives tools, retries, public messages and answer text their current-state precedence", () => {

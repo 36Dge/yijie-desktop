@@ -95,6 +95,8 @@ const slots = defineSlots<{
 }>();
 
 const messageContent = useTemplateRef<InstanceType<typeof ChatSafeContent>>("messageContent");
+const answerRevealPending = computed(() => props.item.kind === "assistant_message" &&
+  !props.processPresentation && messageContent.value?.revealPending === true);
 const actionsVisible = computed(() => {
   const item = props.item;
   if (props.processPresentation || item.copyPolicy !== "text_and_code") return false;
@@ -103,7 +105,7 @@ const actionsVisible = computed(() => {
   }
   return item.presentation !== "command" && item.presentation !== "tool" && !messageContent.value?.revealPending;
 });
-defineExpose({ actionsVisible });
+defineExpose({ actionsVisible, answerRevealPending });
 
 function unpublishedLabel(item: ConversationTimelineItemViewModel): string {
   switch (item.publication?.source) {

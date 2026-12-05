@@ -9,7 +9,8 @@ export function createLiveAnswerPresentation() {
   let overlay: NativeConversationView | undefined;
   const seen = new Set<string>();
   const arrivals = new Set<string>();
-  function clear() {
+  let submitted: { sessionId: string; turnId: string; displayed: Set<string> } | undefined;
+  function clearObservation() {
     sessionId = ""; turnId = ""; overlay = undefined;
     seen.clear(); arrivals.clear();
   }
@@ -19,7 +20,7 @@ export function createLiveAnswerPresentation() {
       view.status === "inProgress" && !view.terminalObserved;
     if (!live && (sessionId !== view.sessionId || turnId !== view.turnId)) return;
     if (sessionId !== view.sessionId || turnId !== view.turnId) {
-      clear();
+      clearObservation();
       sessionId = view.sessionId;
       turnId = view.turnId;
       // A subscription attaching halfway through a turn must not replay earlier answers.
@@ -60,13 +61,25 @@ export function createLiveAnswerPresentation() {
     }
   }
   return {
-    clear, observe,
+    clear() { clearObservation(); submitted = undefined; },
+    observe,
+    submitted(sessionId: string, turnId: string) {
+      if (submitted?.sessionId !== sessionId || submitted.turnId !== turnId) {
+        submitted = {sessionId, turnId, displayed: new Set()};
+      }
+    },
     view(canonical: NativeConversationView): NativeConversationView {
       return overlay && overlay.sessionId === canonical.sessionId && overlay.turnId === canonical.turnId &&
         overlay.revision === canonical.revision ? overlay : canonical;
     },
-    take(target: ItemTarget): boolean {
-      return target.sessionId === sessionId && target.turnId === turnId && arrivals.delete(target.itemId);
+    take(target: ItemTarget, publicAnswer = false): boolean {
+      const observed = target.sessionId === sessionId && target.turnId === turnId && arrivals.delete(target.itemId);
+      // A locally submitted answer can first reach the mounted page in a
+      // terminal snapshot. Give its public text the same one-shot reading clock.
+      if (!publicAnswer || submitted?.sessionId !== target.sessionId || submitted.turnId !== target.turnId) return observed;
+      if (submitted.displayed.has(target.itemId)) return false;
+      submitted.displayed.add(target.itemId);
+      return true;
     },
   };
 }

@@ -149,7 +149,7 @@ const chatStore = useChatStore();
 // Keep stable field identities so streaming text remains frame-batched even
 // when the aggregate reading view changes.
 const readingHistory = computed(() => chatStore.readingView.history);
-provide(liveAnswerArrivalKey, target => chatStore.takeLiveAnswerArrival(target));
+provide(liveAnswerArrivalKey, (target, publicAnswer) => chatStore.takeLiveAnswerArrival(target, publicAnswer));
 const readingConversation = computed(() => chatStore.readingView.conversation);
 const readingApprovals = computed(() => chatStore.readingView.approvals);
 const readingPurpose = computed(() => chatStore.readingView.purpose);

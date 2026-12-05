@@ -21,6 +21,7 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
   let reading = false;
   let navigating = false;
   let previousTop = 0;
+  let pointerInViewport = false;
   let touchY: number | null = null;
   let submittedAnchor: HTMLElement | null = null;
   let previousMinHeight = "";
@@ -54,21 +55,21 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
     return !!selection && !selection.isCollapsed && !!scrollElement.value &&
       (scrollElement.value.contains(selection.anchorNode) || scrollElement.value.contains(selection.focusNode));
   }
-  function update(): void {
+  function update(event?: Event): void {
     const element = scrollElement.value;
     if (!element) return;
     bottomDistance.value = distanceFromBottom(element);
     if (followHolds.size) return;
-    const moved = Math.abs(element.scrollTop - previousTop) > 0.5;
-    if (element.scrollTop < previousTop - 0.5) { reading = true; navigating = false; }
+    // Collapsing the process can make WebKit deliver an upward scroll after
+    // the resize callback. Only a reader gesture should disengage following.
+    if (pointerInViewport && element.scrollTop < previousTop - 0.5) pauseFollowing();
     previousTop = element.scrollTop;
     if (bottomDistance.value <= 1) { reading = false; navigating = false; }
     // Growing content increases the distance without a reader scroll. Preserve
     // the existing follow intent until the scheduled layout frame catches up.
     if (navigating) { following.value = true; return; }
-    if (moved || reading || bottomDistance.value <= CHAT_FOLLOW_THRESHOLD_PX) {
-      following.value = !reading && bottomDistance.value <= CHAT_FOLLOW_THRESHOLD_PX;
-    }
+    following.value = !reading && (following.value || bottomDistance.value <= CHAT_FOLLOW_THRESHOLD_PX);
+    if (event?.type === "scroll" && following.value && bottomDistance.value > 1) void nextTick(alignWithBottom);
   }
 
   function scrollToBottom(focus = false): void {
@@ -79,7 +80,7 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
     if (typeof element.scrollTo === "function") {
       element.scrollTo({
         top: element.scrollHeight,
-        behavior: mediaQuery.matches ? "auto" : "smooth",
+        behavior: focus && !mediaQuery.matches ? "smooth" : "auto",
       });
     } else {
       element.scrollTop = element.scrollHeight;
@@ -89,19 +90,24 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
     if (focus) element.focus({ preventScroll: true });
   }
 
+  function alignWithBottom() {
+    const element = scrollElement.value;
+    if (!element) return;
+    bottomDistance.value = distanceFromBottom(element);
+    if (!following.value || followHolds.size || selectionActive()) return;
+    if (bottomDistance.value > 1) element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
+    navigating = false;
+    previousTop = element.scrollTop;
+    bottomDistance.value = distanceFromBottom(element);
+  }
+
   async function followNewContent(): Promise<void> {
     if (!following.value || followHolds.size) return;
     await nextTick();
     if (!following.value || followHolds.size || selectionActive() || frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
-      const element = scrollElement.value;
-      if (!element || !following.value || selectionActive()) return;
-      // Automatic follow tracks layout directly. Only the explicit bottom
-      // button starts a smooth navigation animation.
-      if (distanceFromBottom(element) > 1) element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
-      navigating = false; previousTop = element.scrollTop;
-      bottomDistance.value = distanceFromBottom(element);
+      alignWithBottom();
     });
   }
 
@@ -144,6 +150,7 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
     cancelFrame(); navigating = false;
     const beforeHeight = element.scrollHeight;
     const beforeTop = element.scrollTop;
+    if (distanceFromBottom(element) > CHAT_FOLLOW_THRESHOLD_PX) pauseFollowing();
     await action();
     await nextTick();
     element.scrollTop = beforeTop + (element.scrollHeight - beforeHeight);
@@ -151,6 +158,8 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
   }
 
   function wheel(event: WheelEvent) { if (event.deltaY < 0) pauseFollowing(); }
+  function pointerStart() { pointerInViewport = true; }
+  function pointerEnd() { pointerInViewport = false; }
   function key(event: KeyboardEvent) { if (["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey)) pauseFollowing(); }
   function touchStart(event: TouchEvent) { touchY = event.touches[0]?.clientY ?? null; }
   function touchMove(event: TouchEvent) {
@@ -158,17 +167,14 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
     if (y !== undefined && touchY !== null && y > touchY) pauseFollowing();
     touchY = y ?? null;
   }
-  function progress() { void followNewContent(); }
+  function progress() { void nextTick(alignWithBottom); }
   function selectionChanged() { if (selectionActive()) cancelFrame(); else progress(); }
-  // Follow actual layout changes (including the final actions row) once per frame.
-  // Text arriving on the same line does not move the conversation.
+  // ResizeObserver runs after layout and before paint. Set the scroll offset
+  // here so a new line and its scroll adjustment appear in the same frame.
   const observeContent = contentElement && typeof ResizeObserver !== "undefined";
   if (observeContent) watch(contentElement, (content, _, onCleanup) => {
     if (!content) return;
-    const resize = new ResizeObserver(() => {
-      if (scrollElement.value) bottomDistance.value = distanceFromBottom(scrollElement.value);
-      progress();
-    });
+    const resize = new ResizeObserver(alignWithBottom);
     resize.observe(content);
     onCleanup(() => resize.disconnect());
   }, { immediate: true, flush: "post" });
@@ -176,19 +182,26 @@ export function useChatScroll(scrollElement: Ref<HTMLElement | null>, contentEle
     if (element === old) return;
     releaseSubmittedAnchor();
     cancelFrame(); previousTop = element?.scrollTop ?? 0; reading = false; navigating = false; following.value = true;
+    pointerInViewport = false;
     if (!element) return;
     if (!observeContent) element.addEventListener("chat-content-progress", progress);
     element.addEventListener("wheel", wheel, { passive: true });
+    element.addEventListener("pointerdown", pointerStart, { passive: true });
+    document.addEventListener("pointerup", pointerEnd);
+    document.addEventListener("pointercancel", pointerEnd);
     element.addEventListener("keydown", key);
     element.addEventListener("touchstart", touchStart, { passive: true });
     element.addEventListener("touchmove", touchMove, { passive: true });
     document.addEventListener("selectionchange", selectionChanged);
-    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { sizeSubmittedAnchor(); progress(); });
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { sizeSubmittedAnchor(); alignWithBottom(); });
     resize?.observe(element);
     onCleanup(() => {
       resize?.disconnect();
       element.removeEventListener("chat-content-progress", progress);
       element.removeEventListener("wheel", wheel);
+      element.removeEventListener("pointerdown", pointerStart);
+      document.removeEventListener("pointerup", pointerEnd);
+      document.removeEventListener("pointercancel", pointerEnd);
       element.removeEventListener("keydown", key);
       element.removeEventListener("touchstart", touchStart);
       element.removeEventListener("touchmove", touchMove);

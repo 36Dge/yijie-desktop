@@ -3,6 +3,8 @@ import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computed, h, nextTick } from "vue";
 import { messageFileLocationKey, type LocateMessageFile } from "../../composables/useChatMessageLink";
+import { liveAnswerArrivalKey } from "../../composables/useChatTextReveal";
+import { createLiveAnswerPresentation } from "../../domain/live-answer-presentation";
 import type { NativeConversationView } from "../../api/generated/native-conversation-private.gen";
 import { composeConversationView, type ConversationItemSnapshot } from "../../domain/conversation-view";
 import { selectConversationTimeline, type ConversationTimelineItemViewModel, type ConversationTimelineArtifactReferenceContentBlock } from "../../domain/conversation-timeline";
@@ -99,32 +101,61 @@ describe("turn output stays inside the response", () => {
     expect(JSON.stringify({turn, view: input.view})).toBe(original);
   });
 
-  it("keeps live cards mounted when text arrives and completes", async () => {
-    const text = "[打开文档](./杭州样本.pdf)";
+  it("keeps early files out of the timeline until the terminal answer has finished revealing", async () => {
+    const text = "逐行核对分镜和时长。".repeat(6) + "[打开文档](./杭州样本.pdf)";
     const before = timeline({count: 1, text: "", live: true, artifactStatus: "announced"});
     let artifacts = before.artifacts;
     const callbacks = slotsFor(() => artifacts);
     const locate = vi.fn<LocateMessageFile>(async (_scope, file) => file.path === "杭州样本.pdf" ? "/work/杭州样本.pdf" : null);
     const wrapper = mount(ChatTurnGroup, {props: {turn: before.timeline.turns[0]!, position: 1}, slots: callbacks.slots,
       global: {provide: {[messageFileLocationKey as symbol]: computed(() => locate)}}});
-    const instance = wrapper.getComponent(ChatArtifactList).vm.$;
-    const container = wrapper.get(".chat-turn-output__artifacts").element;
-    expect(wrapper.find(".answer-action").exists()).toBe(false);
+    const cards = () => wrapper.findAll(".chat-artifact-document-card");
+    expect(cards()).toHaveLength(0);
     const streaming = timeline({count: 1, text, live: true});
     artifacts = streaming.artifacts;
     await wrapper.setProps({turn: streaming.timeline.turns[0]!});
-    expect(wrapper.getComponent(ChatArtifactList).vm.$).toBe(instance);
-    expect(wrapper.get(".chat-turn-output__artifacts").element).toBe(container);
-    expect(wrapper.findAll(".chat-artifact-document-card")).toHaveLength(1);
-    expect(wrapper.find(".answer-action").exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.get(".chat-safe-content").text().length).toBeGreaterThan(0));
+    expect(wrapper.get(".chat-safe-content").text()).not.toContain("打开文档");
+    expect(cards()).toHaveLength(0);
     await wrapper.setProps({turn: timeline({count: 1, text}).timeline.turns[0]!});
-    expect(wrapper.getComponent(ChatArtifactList).vm.$).toBe(instance);
-    expect(wrapper.find(".chat-turn-output__actions").exists()).toBe(false);
-    await vi.waitFor(() => expect(wrapper.find(".chat-turn-output__actions").exists()).toBe(true), {timeout: 3_000});
-    expect(wrapper.get(".chat-turn-output__actions").text()).toBe("复制回答");
+    expect(cards()).toHaveLength(0);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1), {timeout: 4_000});
+    expect(wrapper.find(".chat-stream-text__fresh").exists()).toBe(false);
     expect(wrapper.get(".chat-file-link").text()).toBe("《杭州样本.pdf》");
-    expect(locate).toHaveBeenCalledWith({sessionId: SESSION, turnId: TURN, itemId: "answer"}, expect.objectContaining({path: "杭州样本.pdf"}));
+    expect(wrapper.get(".chat-turn-output__actions").text()).toBe("复制回答");
+  });
+
+  it("retains the live answer instance when the first file arrives and releases an artifact-only terminal turn", async () => {
+    const live = timeline({text: "一段仍在流式展示的正文。".repeat(10), live: true, count: 1});
+    const turn = live.timeline.turns[0]!;
+    const wrapper = mount(ChatTurnGroup, {props: {turn: {...turn, items: turn.items.slice(0, 1)}, position: 1}, slots: slotsFor(live.artifacts).slots});
+    const body = wrapper.get(".chat-safe-content").element;
+    await wrapper.setProps({turn});
+    expect(wrapper.get(".chat-safe-content").element).toBe(body);
+    expect(wrapper.find(".chat-artifact-document-card").exists()).toBe(false);
+    await wrapper.setProps({turn: timeline({text: "", count: 1}).timeline.turns[0]!});
     expect(wrapper.findAll(".chat-artifact-document-card")).toHaveLength(1);
+  });
+
+  it("streams a terminal-only foreground answer before revealing its files, then reopens it immediately as history", async () => {
+    const live = createLiveAnswerPresentation();
+    live.submitted(SESSION, TURN);
+    const body = "海边站台上的回信。".repeat(8);
+    const current = timeline({text: body, count: 1});
+    const mountTurn = () => mount(ChatTurnGroup, {props: {turn: current.timeline.turns[0]!, position: 1},
+      slots: slotsFor(current.artifacts).slots, global: {provide: {[liveAnswerArrivalKey as symbol]: live.take}}});
+    const wrapper = mountTurn();
+    await vi.waitFor(() => expect(wrapper.get(".chat-safe-content").text().length).toBeGreaterThan(0));
+    expect(wrapper.get(".chat-safe-content").text().length).toBeLessThan(body.length);
+    expect(wrapper.find(".chat-artifact-document-card").exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find(".chat-artifact-document-card").exists()).toBe(true), {timeout: 4_000});
+    expect(wrapper.text()).toContain(body);
+    wrapper.unmount();
+    live.clear();
+    const history = mountTurn();
+    await nextTick();
+    expect(history.text()).toContain(body);
+    expect(history.find(".chat-artifact-document-card").exists()).toBe(true);
   });
 
   it("adds late artifacts once and reconstructs the same layout on history remount", async () => {
@@ -145,16 +176,36 @@ describe("turn output stays inside the response", () => {
     expect(restored.get(".chat-turn-output__actions").text()).toBe("复制回答");
   });
 
-  it.each([null, "commentary"] as const)("keeps unphased and trailing commentary text with its output (%s)", phase => {
+  it("waits for an earlier visible answer that is still revealing in the same turn", async () => {
+    const text = "此前的分镜正文继续逐字展示。".repeat(8);
+    function twoAnswers(live: boolean) {
+      const turn = timeline({text, live, count: 1}).timeline.turns[0]!;
+      const first = turn.items[0]!;
+      const last = {...first, identity: "last", itemId: "last", ordinal: 1,
+        contentBlocks: [{identity: "closing", blockIndex: 0, type: "text" as const, text: "完。"}]};
+      return {...turn, items: [first, last, ...turn.items.slice(1)]};
+    }
+    const wrapper = mount(ChatTurnGroup, {props: {turn: twoAnswers(true), position: 1}, slots: slotsFor(files(1)).slots});
+    await nextTick();
+    await wrapper.setProps({turn: twoAnswers(false)});
+    await vi.waitFor(() => expect(wrapper.get(".chat-turn-output").text()).toContain("完。"));
+    expect(wrapper.find(".chat-artifact-document-card").exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find(".chat-artifact-document-card").exists()).toBe(true), {timeout: 5_000});
+    expect(wrapper.text()).toContain(text);
+    expect(wrapper.find(".chat-stream-text__fresh").exists()).toBe(false);
+  });
+
+  it.each([null, "commentary"] as const)("keeps unphased and trailing commentary text with its output (%s)", async phase => {
     const input = timeline({phase});
     const wrapper = mount(ChatTurnGroup, {props: {turn: input.timeline.turns[0]!, position: 1}, slots: slotsFor(input.artifacts).slots});
+    await nextTick();
     expect(wrapper.get(".chat-turn-output__body").text()).toContain("已完成文档");
     expect(wrapper.get(".chat-turn-output__body").findAll(".chat-artifact-document-card")).toHaveLength(4);
     expect(input.view.items[0]!.item.phase).toBe(phase ?? undefined);
     if (phase === "commentary") expect(wrapper.find(".answer-action").exists()).toBe(false);
   });
 
-  it("does not attach files to a tool preamble or move them between turns", () => {
+  it("does not attach files to a tool preamble or move them between turns", async () => {
     const first = timeline({phase: null, text: "先检查文件。"});
     const turn = first.timeline.turns[0]!;
     const continuation = {...turn.items[0]!, identity: "tool", itemId: "tool", kind: "tool" as const, presentation: "tool" as const};
@@ -163,6 +214,7 @@ describe("turn output stays inside the response", () => {
     expect(output?.kind === "output" && output.answer).toBeNull();
     const second = timeline({turnId: "019c1a00-0000-7000-8000-000000000904", text: "第二轮结果。", count: 9});
     const wrapper = mount(ChatTimeline, {props: {timeline: {...first.timeline, turns: [...first.timeline.turns, ...second.timeline.turns]}}, slots: slotsFor([...first.artifacts, ...second.artifacts]).slots});
+    await nextTick();
     expect(wrapper.findAll(".chat-turn-output").map(row => row.findAll(".chat-artifact-document-card").length)).toEqual([4, 9]);
     expect(wrapper.findAll(".chat-turn-output")[0]!.text()).not.toContain("第二轮结果");
   });
@@ -175,6 +227,7 @@ describe("turn output stays inside the response", () => {
       plan: {identity: "plan", explanation: null, collapsible: true as const, defaultExpanded: false, steps: []},
       items: base.items.map(item => item.kind === "assistant_message" ? {...item, domainStatus: "incomplete" as const, phase: "incomplete" as const} : item)};
     const wrapper = mount(ChatTurnGroup, {attachTo: document.body, props: {turn, position: 1}, slots: slotsFor(artifacts).slots});
+    await nextTick();
     const output = wrapper.get(".chat-turn-output");
     expect(output.text()).toContain("未完整结束");
     expect(output.findAll(".chat-artifact-document-card")).toHaveLength(2);
@@ -188,7 +241,7 @@ describe("turn output stays inside the response", () => {
     expect(output.isVisible()).toBe(true);
   });
 
-  it("uses the last answer without rewriting earlier messages or hiding structured output", () => {
+  it("uses the last answer without rewriting earlier messages or hiding structured output", async () => {
     const input = timeline();
     const base = input.timeline.turns[0]!;
     const first = base.items[0]!;
@@ -201,6 +254,7 @@ describe("turn output stays inside the response", () => {
     const callbacks = slotsFor(input.artifacts);
     const wrapper = mount(ChatTurnGroup, {props: {turn: base, position: 1}, slots: {...callbacks.slots,
       "structured-answer": () => h("p", "已校验的结构化结果")}});
+    await nextTick();
     expect(wrapper.get(".chat-turn-output").text()).toContain("已校验的结构化结果");
     expect(wrapper.get(".chat-turn-output").findAll(".chat-artifact-document-card")).toHaveLength(4);
     expect(wrapper.find(".answer-action").exists()).toBe(false);

@@ -10,6 +10,20 @@ describe("declared live public text", () => {
     schemaVersion: text ? 8 : 7, contextId:"c", subscriptionId:"sub", sessionId:"s", view,
     ...(text && {previews:[{itemId:"a",text}]}),
   });
+  it("reveals a submitted public answer once even if its first readable snapshot is terminal", () => {
+    const live = createLiveAnswerPresentation();
+    const target = {sessionId: "s", turnId: "t", itemId: "answer"};
+    expect(live.take(target, true)).toBe(false);
+    live.submitted("s", "t");
+    live.observe(event({...base, status: "completed", terminalObserved: true}));
+    expect(live.take({...target, turnId: "older"}, true)).toBe(false);
+    expect(live.take(target, false)).toBe(false);
+    expect(live.take(target, true)).toBe(true);
+    live.submitted("s", "t");
+    expect(live.take(target, true)).toBe(false);
+    live.clear();
+    expect(live.take({...target, itemId: "history"}, true)).toBe(false);
+  });
   it("keeps the preview on one row and lets a following tool and completion establish commentary", () => {
     const live = createLiveAnswerPresentation();
     live.observe(event(base, "准备资料"), base);

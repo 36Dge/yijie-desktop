@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { createPinia } from "pinia";
 import type { NativeConversationView, NativeItem } from "../../api/generated/native-conversation-private.gen";
 import { composeConversationView } from "../../domain/conversation-view";
 import { selectConversationTimeline } from "../../domain/conversation-timeline";
@@ -18,14 +19,15 @@ function project(view: NativeConversationView, live = false) {
   const state = composeConversationView({threads: [{threadId: view.sessionId, status: "ready"}], turns: [], items: []}, [view]);
   return selectConversationTimeline(state, view.sessionId, undefined, {liveTurnId: live ? view.turnId : null, protectApprovalProcessContent: false})!.turns[0]!;
 }
-const render = (view: NativeConversationView, live = false) => mount(ChatTurnGroup, {attachTo: document.body, props: {turn: project(view, live), position: 1, timingLabel: "已用时 12 秒"}});
-const toggle = ".chat-turn-group__reasoning-summary .chat-deep-thinking__toggle";
+const render = (view: NativeConversationView, live = false) => mount(ChatTurnGroup, {attachTo: document.body, global: {plugins: [createPinia()]}, props: {turn: project(view, live), position: 1, timingLabel: "已用时 12 秒"}});
+const toggle = 'article[aria-label="思考摘要"] > button';
 
 describe("one expandable reasoning summary per turn", () => {
   it("shows an empty live wait, then exposes a real summary without a tool group", async () => {
     const wrapper = render(saved([reason("r", "")], true), true);
     expect(wrapper.get('[role="status"]').text()).toBe("正在思考");
     expect(wrapper.find(toggle).exists()).toBe(false);
+    expect(wrapper.get('[aria-label="思考原文，展开"]').isVisible()).toBe(true);
     await wrapper.setProps({turn: project(saved([reason("r", "## 城市定位\n\n已有摘要内容")], true), true)});
     expect(wrapper.get(toggle).text()).toBe("正在思考 · 城市定位");
     expect(wrapper.get(toggle).get(".chat-thinking--active").text()).toBe("正在思考");
@@ -37,7 +39,8 @@ describe("one expandable reasoning summary per turn", () => {
     // Closed summaries do not eagerly mount every historical reasoning body.
     expect(wrapper.find('[data-reasoning-item]').exists()).toBe(false);
     await wrapper.get(toggle).trigger("click");
-    expect(wrapper.get('[role="region"]').isVisible()).toBe(true);
+    expect(wrapper.get('[aria-label="思考摘要内容"]').isVisible()).toBe(true);
+    expect(wrapper.get('[aria-label="思考原文内容"]').isVisible()).toBe(false);
     expect(wrapper.text()).toContain("已有摘要内容");
     expect(wrapper.text()).not.toContain("不进入摘要入口的原始内容");
   });
@@ -62,6 +65,7 @@ describe("one expandable reasoning summary per turn", () => {
     const input = saved([reason("r1", "## 查阅资料"), tool("c1"), reason("r2", "## 整理结果"), tool("c2"), reason("r3", "## 核对结论")], true);
     const before = JSON.stringify(input), wrapper = render(input, true);
     expect(wrapper.findAll(toggle)).toHaveLength(1);
+    expect(wrapper.findAll('[aria-label="思考原文，展开"]')).toHaveLength(1);
     expect(wrapper.findAll(".chat-activity-group")).toHaveLength(1);
     expect(wrapper.get(".chat-activity-group__toggle").attributes("aria-description")).toBe("2 次调用");
     expect(wrapper.get(".chat-activity-group__title").text()).toBe("运行 python3 --version 2 次");
@@ -110,5 +114,20 @@ describe("one expandable reasoning summary per turn", () => {
     expect(reopened.get('[aria-label="思考摘要内容"]').isVisible()).toBe(true);
     expect(JSON.stringify(input)).toBe(before);
     expect(reopened.emitted('approval-decision')).toBeUndefined();
+  });
+
+  it("keeps a single item notice visible when a final answer folds both reasoning disclosures", async () => {
+    const partial = {...reason("r", "收到的摘要"), availability: "partial" as const};
+    const input = saved([partial, {id: "answer", type: "agentMessage", phase: "final_answer", text: "公开答复。", availability: "available"}]);
+    const wrapper = render({...input, items: [{...input.items[0]!, lastMethod: "item/started"}, input.items[1]!]});
+    expect(wrapper.get(".chat-turn-group__process-toggle").attributes("aria-expanded")).toBe("false");
+    expect(wrapper.get(toggle).isVisible()).toBe(false);
+    expect(wrapper.get('[aria-label="思考原文，展开"]').isVisible()).toBe(false);
+    const notes = wrapper.findAll(".chat-turn-group__reasoning-note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.isVisible()).toBe(true);
+    expect(notes[0]!.text()).toBe("本轮已结束，有思考记录缺少结束标记。思考记录不完整。");
+    await wrapper.setProps({turn: project(input)});
+    expect(wrapper.get(".chat-turn-group__reasoning-note").text()).toBe("思考记录不完整。");
   });
 });

@@ -349,8 +349,19 @@ function isHistoryV6(history: ChatHistoryAuthority): history is ChatHistoryPageV
     history.schemaVersion === 6;
 }
 
+const textEncoder = new TextEncoder();
+const previewDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
 function utf8Bytes(value: string): number {
-  return new TextEncoder().encode(value).length;
+  return textEncoder.encode(value).length;
+}
+
+function livePreviewTail(value: string, budget: number) {
+  const bytes = textEncoder.encode(value);
+  if (bytes.length <= budget) return { text: value, size: bytes.length };
+  let start = bytes.length - budget;
+  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
+  return { text: previewDecoder.decode(bytes.subarray(start)), size: bytes.length - start };
 }
 
 function operationId(): string {
@@ -1768,18 +1779,24 @@ export function createChatStoreDefinition(
       });
     }
 
-    function syncLiveProjection(projected: ReturnType<typeof liveProjection>): boolean {
-      if (
-        utf8Bytes(projected.assistantText) > MAX_LIVE_ASSISTANT_BYTES ||
-        projected.reasoning.reduce((total, part) => total + utf8Bytes(part.text), 0) >
-          MAX_LIVE_REASONING_BYTES
-      ) {
-        return false;
+    function syncLiveProjection(projected: ReturnType<typeof liveProjection>): void {
+      // These compatibility previews have smaller budgets than the authoritative
+      // timeline. A long, valid turn still has its full items and execution state.
+      liveAssistantText.value = livePreviewTail(projected.assistantText, MAX_LIVE_ASSISTANT_BYTES).text;
+      const recent: LiveReasoningPart[] = [];
+      let remaining = MAX_LIVE_REASONING_BYTES;
+      for (let i = projected.reasoning.length - 1; i >= 0 && remaining > 0; i--) {
+        const part = projected.reasoning[i]!;
+        const tail = livePreviewTail(part.text, remaining);
+        if (tail.text !== part.text) {
+          if (tail.text) recent.push({ ...part, text: tail.text });
+          break;
+        }
+        recent.push(part);
+        remaining -= tail.size;
       }
-      liveAssistantText.value = projected.assistantText;
-      liveReasoning.value = projected.reasoning;
+      liveReasoning.value = Object.freeze(recent.reverse());
       liveTurnStatus.value = projected.turnStatus;
-      return true;
     }
 
     function approvalProtocolError(): ChatClientError {
@@ -2994,14 +3011,7 @@ export function createChatStoreDefinition(
           projection.session.sessionId,
           projectedLiveTurn.turnId,
         );
-        if (!syncLiveProjection(projected)) {
-          throw new ChatClientError({
-            schemaVersion: 1,
-            code: "chat_protocol_error",
-            retryable: false,
-            recovery: "resync",
-          });
-        }
+        syncLiveProjection(projected);
       } else {
         liveAssistantText.value = "";
         liveReasoning.value = Object.freeze([]);
@@ -3768,6 +3778,7 @@ export function createChatStoreDefinition(
       blocks: readonly ChatTurnContentBlock[],
       attachments: readonly ChatAttachment[],
     ): void {
+      liveAnswers.submitted(sessionId, turnId);
       const currentHistory = history.value;
       if (currentHistory?.turns.some((turn) => turn.turnId === turnId)) return;
       const contentBlocks = locallyAcceptedContentBlocks(blocks, attachments);

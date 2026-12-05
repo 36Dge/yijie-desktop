@@ -41,7 +41,8 @@ if (files) watch([() => documentView.value.fileCandidates, () => props.streaming
 const inherited = inject(chatTextRevealKey, null);
 const takeArrival = inject(liveAnswerArrivalKey, null);
 const reveal = props.parsedNodes && inherited ? inherited
-  : useChatTextReveal(() => documentView.value.text, () => props.streaming, () => props.animate, root, Boolean(props.linkTarget && takeArrival?.(props.linkTarget)));
+  : useChatTextReveal(() => documentView.value.text, () => props.streaming, () => props.animate, root,
+    Boolean(props.linkTarget && takeArrival?.(props.linkTarget, props.typography === "answer")));
 provide(chatTextRevealKey, reveal);
 const revealPending = computed(() => reveal.frame.value.cursor < documentView.value.text.length || reveal.frame.value.ranges.length > 0);
 defineExpose({ revealPending });

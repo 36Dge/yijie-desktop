@@ -160,6 +160,6 @@ export function traceCurrentStatus(turn: Turn, hasDeliveredArtifact = false): st
   if (latest?.presentation === "context_update" && latest.contextUpdateState === "in_progress") return null;
   if (latest?.presentation === "commentary" && latest.busy && latest.contentBlocks.some(block => (block.type === "text" || block.type === "code") && block.text.trim())) return null;
   if (latest && ["final_answer", "assistant_unclassified"].includes(latest.presentation) && latest.contentBlocks.some(block => (block.type === "text" || block.type === "code") && block.text.trim())) return null;
-  if (latest?.presentation === "reasoning") return "正在思考";
+  if (latest?.presentation === "reasoning" && latest.busy) return "正在思考";
   return hasDeliveredArtifact ? null : "等待模型继续输出";
 }
