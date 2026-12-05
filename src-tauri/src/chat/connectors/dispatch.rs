@@ -36,10 +36,13 @@ fn expert_submission_issue(error: super::control::ExpertControlError) -> String 
 
 #[derive(Clone)]
 struct Pending {
+    // Submission receipts and grants use this idempotency key. The account
+    // send is a separate operation, including on an existing conversation.
     operation: Uuid,
     session: Uuid,
     turn: Uuid,
     turn_operation: Uuid,
+    create_operation: Option<Uuid>,
     snapshot: selection_generated::SelectionSnapshot,
     authorization_revision: u64,
     permission_mode: wire::PermissionMode,
@@ -128,7 +131,20 @@ impl ChatRepository {
             ""
         };
         let delivery_gate = crate::chat::delivery::market_claim_predicate(&self.connection)?;
-        let sql = format!("SELECT m.submission_operation_id,m.session_id,m.local_turn_id,m.turn_operation_id,m.snapshot_json,m.authorization_revision,m.permission_mode,d.state,m.native_process_epoch,b.public_task_id,b.client_reference_id,s.project_id,s.agent_session_id FROM chat_market_submissions m JOIN chat_market_dispatch d ON d.submission_operation_id=m.submission_operation_id JOIN chat_sessions s ON s.id=m.session_id JOIN chat_public_task_bindings b ON b.session_id=s.id WHERE s.owner_user_id=?1 AND s.tenant_id=?2 AND m.format_version=1 AND d.format_version=1 AND m.authorization_revision>0 AND (d.state='pending' OR (d.state IN ('inflight','uncertain') AND d.updated_at<=?3)) AND NOT EXISTS(SELECT 1 FROM chat_deletion_jobs j WHERE j.session_id=s.id) {expert_filter} AND {delivery_gate} ORDER BY m.created_at,m.submission_operation_id LIMIT 1");
+        let sql = format!("SELECT m.submission_operation_id,m.session_id,m.local_turn_id,m.turn_operation_id,
+                m.snapshot_json,m.authorization_revision,m.permission_mode,d.state,m.native_process_epoch,
+                b.public_task_id,b.client_reference_id,s.project_id,s.agent_session_id,
+                CASE WHEN b.create_operation_id=m.submission_operation_id THEN b.create_operation_id END
+            FROM chat_market_submissions m JOIN chat_market_dispatch d USING(submission_operation_id)
+            JOIN chat_sessions s ON s.id=m.session_id JOIN chat_public_task_bindings b ON b.session_id=s.id
+            WHERE s.owner_user_id=?1 AND s.tenant_id=?2 AND m.format_version=1 AND d.format_version=1 AND m.authorization_revision>0
+              AND (d.state IN ('pending','inflight','uncertain') AND
+                   ((d.state='pending' AND d.issue_code IS NULL) OR d.updated_at<=?3))
+              AND (d.state!='pending' OR NOT EXISTS(
+                  SELECT 1 FROM chat_market_submissions older JOIN chat_market_dispatch held USING(submission_operation_id)
+                  WHERE older.session_id=m.session_id AND older.rowid<m.rowid AND held.state='pending' AND held.issue_code IS NOT NULL))
+              AND NOT EXISTS(SELECT 1 FROM chat_deletion_jobs j WHERE j.session_id=s.id) {expert_filter} AND {delivery_gate}
+            ORDER BY d.updated_at,m.rowid LIMIT 1");
         let mut q = self.connection.prepare(&sql).map_err(db_error)?;
         type Row = (
             String,
@@ -143,6 +159,7 @@ impl ChatRepository {
             Option<String>,
             String,
             String,
+            Option<String>,
             Option<String>,
         );
         let row: Option<Row> = q
@@ -163,6 +180,7 @@ impl ChatRepository {
                         r.get(10)?,
                         r.get(11)?,
                         r.get(12)?,
+                        r.get(13)?,
                     ))
                 },
             )
@@ -188,6 +206,7 @@ impl ChatRepository {
                 session: id(&r.1)?,
                 turn: id(&r.2)?,
                 turn_operation: id(&r.3)?,
+                create_operation: r.13.as_deref().map(id).transpose()?,
                 snapshot: decode(&r.4)?,
                 authorization_revision: u64::try_from(r.5)
                     .map_err(|_| ChatError::DatabaseUnavailable)?,
@@ -210,6 +229,22 @@ impl ChatRepository {
         if changed != 1 {
             return Err(ChatError::ConversationConflict);
         }
+        Ok(())
+    }
+
+    fn defer_pending_market(
+        &self,
+        operation: Uuid,
+        error: ChatError,
+        now: i64,
+    ) -> Result<(), ChatError> {
+        self.connection
+            .execute(
+                "UPDATE chat_market_dispatch SET issue_code=?2,updated_at=?3
+             WHERE submission_operation_id=?1 AND state='pending'",
+                params![operation.to_string(), error.code(), now],
+            )
+            .map_err(db_error)?;
         Ok(())
     }
 
@@ -261,7 +296,14 @@ impl ChatRepository {
         {
             return Err(ChatError::OrchestrationUnavailable);
         }
-        let (message, digest): (String,String) = self.connection.query_row("SELECT m.id,json_extract(CAST(o.encrypted_payload AS TEXT),'$.block_digest') FROM chat_messages m JOIN chat_turns t ON t.id=m.turn_id JOIN chat_outbox o ON o.operation_id=?1 WHERE t.id=?2 AND t.session_id=?3 AND m.role='user' AND o.payload_version=2",params![pending.operation.to_string(),pending.turn.to_string(),pending.session.to_string()], |r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
+        let outbox_operation = pending.create_operation.unwrap_or(pending.turn_operation);
+        let (message, digest): (String, String) = self.connection.query_row(
+            "SELECT m.id,json_extract(CAST(o.encrypted_payload AS TEXT),'$.block_digest')
+             FROM chat_messages m JOIN chat_outbox o ON o.session_id=m.session_id
+             WHERE o.operation_id=?1 AND o.payload_version=2 AND m.turn_id=?2 AND m.session_id=?3 AND m.role='user'",
+            params![outbox_operation.to_string(),pending.turn.to_string(),pending.session.to_string()],
+            |r| Ok((r.get(0)?,r.get(1)?)),
+        ).map_err(db_error)?;
         if crate::chat::database::stored_content_block_digest(&self.connection, id(&message)?)?
             != digest
         {
@@ -280,8 +322,15 @@ impl ChatRepository {
             .collect::<Result<Vec<_>, _>>()?;
         let (profile, revision): (String,i64) = self.connection.query_row("SELECT profile_id,revision FROM chat_operation_models WHERE operation_id=?1 AND session_id=?2",params![pending.turn_operation.to_string(),pending.session.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
         let profile_id = decode(&format!("\"{profile}\""))?;
-        let initial = super::initial_host_turn::is_initial(&self.connection, pending.session, pending.operation, revision)?;
-        if pending.agent_session.is_none() && pending.operation == pending.turn_operation && !initial { return Err(ChatError::ConversationConflict); }
+        let initial = super::initial_host_turn::is_initial(
+            &self.connection,
+            pending.session,
+            pending.operation,
+            revision,
+        )?;
+        if pending.agent_session.is_none() && pending.create_operation.is_none() && !initial {
+            return Err(ChatError::ConversationConflict);
+        }
         let revision = if initial { 0 } else { revision };
         if !pending.snapshot.selection.is_empty() {
             let admission = admission.ok_or(ChatError::OrchestrationUnavailable)?;
@@ -451,27 +500,38 @@ impl ChatRepository {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(db_error)?;
-        let initial = super::initial_host_turn::is_initial(&tx, pending.session, pending.operation, revision)?;
+        let initial = super::initial_host_turn::is_initial(
+            &tx,
+            pending.session,
+            pending.operation,
+            revision,
+        )?;
+        let host_revision = if pending.create_operation.is_some() || initial {
+            1
+        } else {
+            revision
+        };
         if profile != crate::chat::models::profile_id(receipt.profile_id)
-            || if pending.operation != pending.turn_operation {
-                1
-            } else {
-                revision
-            } != receipt.model_revision
+            || host_revision != receipt.model_revision
         {
             return Err(ChatError::ConversationConflict);
         }
-        if pending.operation != pending.turn_operation {
+        if let Some(create) = pending.create_operation {
             Self::bind_host_session_parts(
                 &tx,
                 &self.scope,
-                [pending.operation, task, agent, thread],
+                [create, task, agent, thread],
                 super::now().map_err(|_| ChatError::DatabaseUnavailable)?,
                 true,
                 true,
             )?;
         } else if initial {
-            super::initial_host_turn::bind(&tx, &self.scope, [pending.session, pending.operation, task, agent, thread], &receipt.host_instance_id)?;
+            super::initial_host_turn::bind(
+                &tx,
+                &self.scope,
+                [pending.session, pending.operation, task, agent, thread],
+                &receipt.host_instance_id,
+            )?;
         } else {
             let existing: (String, String) = tx
                 .query_row(
@@ -638,17 +698,58 @@ pub(crate) async fn next(
     epoch: u64,
     now: i64,
 ) -> Result<Option<DispatchOutcome>, ChatError> {
-    let Some(mut pending) = database.call(move |r| r.pending_market(now)).await? else {
+    let Some(pending) = database.call(move |r| r.pending_market(now)).await? else {
         return Ok(None);
     };
     let operation = pending.operation;
+    let was_pending = pending.state == "pending";
+    let result = dispatch(
+        database,
+        host,
+        authority,
+        public_tasks,
+        lifecycle,
+        epoch,
+        pending,
+    )
+    .await;
+    if let Err(error) = result {
+        if was_pending {
+            // Give other conversations a turn while this local check is unavailable.
+            // An inflight or uncertain submission keeps its original receipt-only recovery.
+            let checked_at = super::now().map_err(|_| ChatError::DatabaseUnavailable)?;
+            database
+                .call(move |repo| repo.defer_pending_market(operation, error, checked_at))
+                .await?;
+        }
+    }
+    result
+}
+
+async fn dispatch(
+    database: &DatabaseWorker,
+    host: &HostBridge,
+    authority: &ChatAuthorizationManager,
+    public_tasks: &dyn PublicTaskControlPlane,
+    lifecycle: &Lifecycle,
+    epoch: u64,
+    mut pending: Pending,
+) -> Result<Option<DispatchOutcome>, ChatError> {
+    let now = super::now().map_err(|_| ChatError::DatabaseUnavailable)?;
+    let operation = pending.operation;
+    let turn_operation = pending.turn_operation;
+    let failed = DispatchOutcome::TurnSubmissionFailed {
+        operation_id: turn_operation,
+        session_id: pending.session,
+        turn_id: pending.turn,
+    };
     // Feature-off keeps compatible receipt observation for an already attempted
     // turn, while prohibiting fresh expert grants/submissions.
     if pending.expert_snapshot.is_some()
         && pending.state == "pending"
         && !crate::chat::experts::enabled()
     {
-        return Ok(Some(DispatchOutcome::Idle));
+        return Ok(None);
     }
     if pending.state != "pending" {
         database
@@ -674,9 +775,7 @@ pub(crate) async fn next(
                             .call(move |r| r.settle_expert_busy_rejection(&saved, now))
                             .await?
                         {
-                            return Ok(Some(DispatchOutcome::FailedSafely {
-                                operation_id: operation,
-                            }));
+                            return Ok(Some(failed));
                         }
                     }
                     _ => {}
@@ -704,20 +803,17 @@ pub(crate) async fn next(
                         .call(move |r| r.settle_market_rejection(&saved, &proof, now))
                         .await?
                     {
-                        return Ok(Some(DispatchOutcome::FailedSafely {
-                            operation_id: operation,
-                        }));
+                        return Ok(Some(failed));
                     }
                 }
             }
         }
-        return Ok(Some(DispatchOutcome::Idle));
+        return Ok(None);
     }
     let _admission = authority.market_admission_lock().await;
     database
-        .call(move |r| r.claim_market_delivery(operation))
+        .call(move |r| r.claim_market_delivery(turn_operation))
         .await?;
-    let control = host.market_control().ok_or(ChatError::SidecarUnavailable)?;
     let create = pending.agent_session.is_none();
     let admission_now = super::now().map_err(|_| ChatError::OrchestrationUnavailable)?;
     let auth = dispatch_authority(authority, &pending, create, admission_now);
@@ -739,9 +835,7 @@ pub(crate) async fn next(
                     )
                 })
                 .await?;
-            return Ok(Some(DispatchOutcome::FailedSafely {
-                operation_id: operation,
-            }));
+            return Ok(Some(failed));
         }
         Err(_) => {
             database
@@ -755,12 +849,11 @@ pub(crate) async fn next(
                     )
                 })
                 .await?;
-            return Ok(Some(DispatchOutcome::FailedSafely {
-                operation_id: operation,
-            }));
+            return Ok(Some(failed));
         }
     };
     lifecycle.validate(epoch)?;
+    let control = host.market_control().ok_or(ChatError::SidecarUnavailable)?;
     let provider = match super::provider::read_admission(
         database,
         host,
@@ -783,9 +876,7 @@ pub(crate) async fn next(
                     )
                 })
                 .await?;
-            return Ok(Some(DispatchOutcome::FailedSafely {
-                operation_id: operation,
-            }));
+            return Ok(Some(failed));
         }
     };
     lifecycle.validate(epoch)?;
@@ -808,9 +899,7 @@ pub(crate) async fn next(
                 )
             })
             .await?;
-        return Ok(Some(DispatchOutcome::FailedSafely {
-            operation_id: operation,
-        }));
+        return Ok(Some(failed));
     }
     if pending.task.is_none() {
         let saved = pending.clone();
@@ -818,7 +907,7 @@ pub(crate) async fn next(
             .call(move |r| r.market_public_claim(&saved, now))
             .await?;
         database
-            .call(move |r| r.begin_delivery_send(operation, "public"))
+            .call(move |r| r.begin_delivery_send(turn_operation, "public"))
             .await?;
         lifecycle.validate(epoch)?;
         match public_tasks
@@ -847,9 +936,7 @@ pub(crate) async fn next(
                         )
                     })
                     .await?;
-                return Ok(Some(DispatchOutcome::FailedSafely {
-                    operation_id: operation,
-                }));
+                return Ok(Some(failed));
             }
         }
     }
@@ -859,7 +946,7 @@ pub(crate) async fn next(
         .await
     {
         Ok(body) => body,
-        Err(error) => {
+        Err(_) => {
             database
                 .call(move |r| {
                     r.market_mark(
@@ -871,12 +958,12 @@ pub(crate) async fn next(
                     )
                 })
                 .await?;
-            return Err(error);
+            return Ok(Some(failed));
         }
     };
     lifecycle.validate(epoch)?;
     database
-        .call(move |r| r.begin_delivery_send(operation, "create"))
+        .call(move |r| r.begin_delivery_send(turn_operation, "create"))
         .await?;
     lifecycle.validate(epoch)?;
     let registration: Result<wire::GrantRegistration, ()> =
@@ -931,9 +1018,7 @@ pub(crate) async fn next(
                     r.market_mark(operation, "blocked", None, Some("grant_unavailable"), now)
                 })
                 .await?;
-            return Ok(Some(DispatchOutcome::FailedSafely {
-                operation_id: operation,
-            }));
+            return Ok(Some(failed));
         }
     };
     if grant.host_instance_id != host.instance_nonce()
@@ -960,10 +1045,7 @@ pub(crate) async fn next(
     }
     let instance = host.instance_nonce().to_owned();
     database
-        .call(move |r| {
-            r.begin_delivery_send(operation, "turn")?;
-            r.market_mark(operation, "inflight", Some(&instance), None, now)
-        })
+        .call(move |r| r.begin_market_turn_send(operation, turn_operation, &instance, now))
         .await?;
     let trigger = wire::SubmitRequest {
         schema_version: 1,
@@ -1030,9 +1112,7 @@ pub(crate) async fn next(
                             .call(move |r| r.settle_market_rejection(&saved, &proof, now))
                             .await?
                         {
-                            return Ok(Some(DispatchOutcome::FailedSafely {
-                                operation_id: operation,
-                            }));
+                            return Ok(Some(failed));
                         }
                     }
                 }
@@ -1048,6 +1128,9 @@ pub(crate) async fn next(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "kimi-k31-pro-candidate")]
+    mod account;
+
     use super::*;
     use crate::chat::keychain::{DatabaseKey, ReceiptKey};
     struct Fixture {
@@ -1287,6 +1370,7 @@ mod tests {
             .unwrap();
         assert!(legacy.is_none());
     }
+
     #[test]
     fn native_market_unknown_retains_original_operation_for_read_only_recovery() {
         let mut f = Fixture::new();

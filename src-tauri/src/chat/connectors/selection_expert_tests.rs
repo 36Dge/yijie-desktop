@@ -181,6 +181,65 @@ fn personal_expert_freezes_the_admitted_task_and_original_send() {
     assert_eq!(bound, task.to_string());
 }
 
+#[cfg(feature = "kimi-k31-pro-candidate")]
+impl ChatRepository {
+    pub(in crate::chat::connectors) fn enqueue_account_dispatch_fixture(
+        &mut self,
+        session: Option<Uuid>,
+        profile: &str,
+        expert: bool,
+        account: &crate::native_auth::personal::Admission,
+    ) -> wire::SubmissionReceipt {
+        let mut req = request(expert);
+        req.submission.session_id = session.map(|id| id.to_string());
+        let text = if session.is_some() {
+            "按十秒细化分镜"
+        } else {
+            "拟一份分镜草稿"
+        };
+        req.submission.content_blocks =
+            vec![serde_json::from_value(serde_json::json!({"type":"text","text":text})).unwrap()];
+        req.submission.intent.expected_revision =
+            session.map_or(0, |id| self.model_state(id).unwrap().revision);
+        req.submission.intent.profile_id =
+            serde_json::from_value(serde_json::json!(profile)).unwrap();
+        let digest = if expert {
+            self.expert_digest(&req).unwrap()
+        } else {
+            self.market_digest(&req.submission).unwrap()
+        };
+        self.prepare_personal_intent(
+            id(&req.submission.operation_id).unwrap(),
+            session,
+            None,
+            &blocks(&req.submission).unwrap(),
+            Uuid::now_v7(),
+            Some(&digest),
+        )
+        .unwrap();
+        if expert {
+            self.commit_expert_submission(
+                req,
+                1,
+                ExecutionAdmission::test(),
+                Some(resolved()),
+                Some(account),
+            )
+            .unwrap()
+            .receipt
+        } else {
+            self.freeze_submission(
+                req.submission,
+                1,
+                ExecutionAdmission::test(),
+                None,
+                Some(account),
+            )
+            .unwrap()
+        }
+    }
+}
+
 #[test]
 fn feat158_explicit_ordinary_is_a_frozen_expert_family_snapshot() {
     let mut fixture = Fixture::new();

@@ -460,15 +460,47 @@ impl ChatRepository {
         Ok(receipt)
     }
     pub(crate) fn begin_delivery_send(&mut self, op: Uuid, kind: &str) -> Result<(), ChatError> {
-        if !present(&self.connection)? {
+        let tx = self.connection.transaction().map_err(db_error)?;
+        Self::record_delivery_send(&tx, &self.scope, op, kind)?;
+        tx.commit().map_err(db_error)
+    }
+
+    pub(crate) fn begin_market_turn_send(
+        &mut self,
+        submission: Uuid,
+        turn_operation: Uuid,
+        host: &str,
+        now: i64,
+    ) -> Result<(), ChatError> {
+        let tx = self.connection.transaction().map_err(db_error)?;
+        Self::record_delivery_send(&tx, &self.scope, turn_operation, "turn")?;
+        // Recovery must see the original Host and the attempt count together.
+        let changed = tx.execute(
+            "UPDATE chat_market_dispatch SET state='inflight',host_instance_id=?3,issue_code=NULL,updated_at=?4
+             WHERE state='pending' AND submission_operation_id=?1 AND EXISTS(
+                SELECT 1 FROM chat_market_submissions WHERE submission_operation_id=?1 AND turn_operation_id=?2)",
+            params![submission.to_string(), turn_operation.to_string(), host, now],
+        ).map_err(db_error)?;
+        if changed != 1 {
+            return Err(conflict());
+        }
+        tx.commit().map_err(db_error)
+    }
+
+    fn record_delivery_send(
+        tx: &rusqlite::Transaction<'_>,
+        scope: &ChatScope,
+        op: Uuid,
+        kind: &str,
+    ) -> Result<(), ChatError> {
+        if !present(tx)? {
             return Ok(());
         }
-        let tx = self.connection.transaction().map_err(db_error)?;
-        let p = proof(&tx, op)?;
-        require_scope(&tx, &self.scope, &p.session)?;
+        let p = proof(tx, op)?;
+        require_scope(tx, scope, &p.session)?;
         if p.phase == "cancelled"
             || !super::models::dispatch_profile_available(&p.profile)
-            || fingerprint(&tx, &p)? != p.fingerprint
+            || fingerprint(tx, &p)? != p.fingerprint
         {
             return Err(conflict());
         }
@@ -493,7 +525,7 @@ impl ChatRepository {
             }
         }
         tx.execute(&format!("UPDATE chat_delivery_proofs SET phase='dispatched',{column}={column}+1 WHERE operation_id=?1 AND phase!='cancelled'"),[p.operation]).map_err(db_error)?;
-        tx.commit().map_err(db_error)
+        Ok(())
     }
 }
 
