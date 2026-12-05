@@ -69,7 +69,7 @@ describe("StorePage dashboard", () => {
   it("offers only the business brief from the personal store header", async () => {
     const wrapper = mountPage(PersonalStorePage);
     const header = wrapper.get("header");
-    expect(header.text()).toContain("下列图表与报表使用示例店铺的数据。");
+    expect(header.text()).toContain("下列图表、报表和运营操作均为示例。");
     expect(header.findAll("button, a").map((action) => action.text())).toEqual(["经营简报"]);
     await button(header, "经营简报").trigger("click");
     expect(wrapper.get('[data-testid="drawer"]').text()).toContain("经营简报");

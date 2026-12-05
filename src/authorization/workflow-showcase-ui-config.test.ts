@@ -14,4 +14,10 @@ describe("workflow showcase UI profile", () => {
       expect(isWorkflowShowcaseUiEnabled(environment, profile)).toBe(false);
     }
   });
+  it("enables the example page for authenticated public account profiles", () => {
+    for (const env of ["local", "staging", "production"]) {
+      expect(isWorkflowShowcaseUiEnabled(env, undefined, "phone_sms")).toBe(true);
+    }
+    expect(isWorkflowShowcaseUiEnabled("production", "demo_fast", "phone_sms")).toBe(false);
+  });
 });

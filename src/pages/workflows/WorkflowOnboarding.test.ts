@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+// @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent } from "vue";
 import { NMessageProvider } from "naive-ui";
@@ -16,7 +17,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-it("shows onboarding in showcase mode with real route focus, dismisses for this launch, and leaves creation gated", async () => {
+it("shows onboarding in showcase mode with real route focus, dismisses for this launch, and enters an unsaved canvas", async () => {
   const status = vi.spyOn(workflowNativeClient, "status");
   const list = vi.spyOn(workflowNativeClient, "list");
   const create = vi.spyOn(workflowNativeClient, "create");
@@ -63,9 +64,10 @@ it("shows onboarding in showcase mode with real route focus, dismisses for this 
   description.value = "整理中文文本内容";
   description.dispatchEvent(new Event("input", { bubbles: true }));
   await flushPromises();
-  expect(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  expect(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
   dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await flushPromises();
+  await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("workflow-editor"));
   expect(status).not.toHaveBeenCalled();
   expect(list).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();

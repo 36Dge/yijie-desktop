@@ -1,20 +1,14 @@
 <script setup lang="ts">
-import { personalLoginEnabled } from "../../authorization/personal-profile";
-import { computed, h, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from "vue";
+import { h, nextTick, onDeactivated, onMounted, ref, watch } from "vue";
 import { useMessage } from "naive-ui";
-import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
-import type { WorkflowSchemas } from "../../api/workflow-native-client";
+import { useRoute, useRouter } from "vue-router";
+import { enterWorkflowPreview, type WorkflowPreviewInput } from "./workflow-preview";
 import WorkflowCreateDialog from "../../components/workflows/WorkflowCreateDialog.vue";
 import WorkflowCreateGuide from "../../components/workflows/WorkflowCreateGuide.vue";
 import { useWorkflowCreateGuide } from "./use-workflow-create-guide";
-import { useWorkflowWorkspace } from "./use-workflow-workspace";
-import { useWorkflowDeletion } from "./use-workflow-deletion";
-import WorkflowDeleteDialog from "../../components/workflows/WorkflowDeleteDialog.vue";
-import { workflowCards } from "./workflow-cards";
 import WorkflowCardRail from "../../components/workflows/WorkflowCardRail.vue";
 import RecommendedWorkflowCard from "../../components/workflows/RecommendedWorkflowCard.vue";
 import WorkflowSummaryCard from "../../components/workflows/WorkflowSummaryCard.vue";
-import { workflowLocalUiEnabled } from "../../authorization/workflow-local-ui-config";
 import YjIcon from "../../components/yijie/YjIcon.vue";
 import YjPage from "../../components/yijie/YjPage.vue";
 import YjPageHeader from "../../components/yijie/YjPageHeader.vue";
@@ -27,28 +21,10 @@ const selectedFilter = ref("all");
 const selectedView = ref("grid");
 const selectedSort = ref("modified");
 const viewAllSelected = ref(false);
-const state = useWorkflowWorkspace();
 const message = useMessage();
 function showExampleNotice() {
   message.info(() => h("span", { class: "workflow-example-notice" }, "示例工作流，暂不支持操作"), { duration: 4000, closable: false });
 }
-const removedIds = ref(new Set<string>());
-const deletion = useWorkflowDeletion(id => {
-  removedIds.value = new Set([...removedIds.value, id]);
-  state.workflows.value = state.workflows.value.filter(row => row.workflow_id !== id);
-  void state.refresh();
-});
-let deleteReturnTarget: HTMLButtonElement | null = null;
-function requestDelete(id: string, trigger: HTMLButtonElement | null) {
-  const workflow = state.workflows.value.find(row => row.workflow_id === id);
-  if (!workflow || !workflowLocalUiEnabled) return;
-  deleteReturnTarget = trigger;
-  deletion.select(workflow);
-}
-function cancelDelete() { deletion.cancel(); if (!deletion.blocked.value) void state.refresh(); }
-async function restoreDeleteFocus() { await nextTick(); (deleteReturnTarget?.isConnected ? deleteReturnTarget : createTrigger.value)?.focus({ preventScroll: true }); }
-function editWorkflow(id: string) { void router.push({ name: "workflow-editor", params: { workflowId: id } }); }
-const { loading, error, nextCursor, creating, createUncertain, pendingCreate, createdWorkflowId } = state;
 const router = useRouter();
 const route = useRoute();
 const showCreate = ref(false);
@@ -66,8 +42,6 @@ function openCreate() {
   // macOS mouse activation does not focus buttons; give the modal a real return target.
   createReturnTarget = createTrigger.value;
   createReturnTarget?.focus();
-  state.error.value = null;
-  state.createdWorkflowId.value = null;
   showCreate.value = true;
 }
 function restoreCreateFocus() {
@@ -77,46 +51,21 @@ function restoreCreateFocus() {
   target?.focus({ preventScroll: true });
 }
 function cancelCreate() {
-  if (creating.value || createUncertain.value) return;
   createFocusReturned.value = true;
   showCreate.value = false;
   if (route.query.create) void router.replace({ path: "/workflows" });
 }
-async function enterCreated() {
-  const id = createdWorkflowId.value;
-  if (!id) return;
+async function confirmCreate(input: WorkflowPreviewInput) {
+  if (!showCreate.value) return;
   showCreate.value = false;
-  try {
-    await router.push({ name: "workflow-editor", params: { workflowId: id } });
-  } finally {
-    if (route.name === "workflows") showCreate.value = true;
-  }
+  if (!await enterWorkflowPreview(router, input) && route.name === "workflows") showCreate.value = true;
 }
-async function confirmCreate(input: WorkflowSchemas["CreateInput"]) {
-  if (!workflowLocalUiEnabled) return;
-  await state.create(input.name, input.description, false);
-  await enterCreated();
-}
-async function queryCreate() { await state.queryPendingCreate(false); await enterCreated(); }
-onBeforeRouteLeave(() => {
-  if (deletion.blocked.value) return false;
-  if (creating.value || createUncertain.value) { showCreate.value = true; return false; }
-  return true;
-});
-const cards = computed(() => workflowCards(workflowLocalUiEnabled ? state.workflows.value.filter(row => !removedIds.value.has(row.workflow_id)) : [], MY_WORKFLOWS));
-// Keep the list and rail position in this route instance; refresh in place on return.
-let activated = false;
-onActivated(() => {
-  if (activated && workflowLocalUiEnabled) void state.refresh();
-  activated = true;
-});
 onDeactivated(() => {
   dismissCreateGuide();
   showCreate.value = false;
   createFocusReturned.value = false;
 });
 onMounted(async () => {
-  if (workflowLocalUiEnabled) void state.refresh();
   if (route.query.create === "1") { openCreate(); return; }
   await nextTick();
   if (!showCreate.value) enterCreateGuide();
@@ -132,7 +81,7 @@ const sortOptions = [
   <YjPage>
     <div class="workflow-page">
       <YjPageHeader title="工作流">
-        <template #description><template v-if="workflowLocalUiEnabled">集中管理和编排本地文本流程，点击创建工作流开始。</template><template v-else>集中查看常用自动化流程与推荐方案，点击创建工作流按钮开始。</template></template>
+        <template #description>浏览工作流示例，或创建临时画布体验编排。</template>
       </YjPageHeader>
 
       <YjSection title="我的工作流">
@@ -171,19 +120,14 @@ const sortOptions = [
             </button>
           </div>
         </div>
-        <div v-if="workflowLocalUiEnabled && error" class="workflow-page__notice" role="alert">
-          <span>{{ error.message }}</span>
-          <button type="button" class="workflow-showcase-control yj-control" :disabled="loading" @click="state.refresh()">重新连接</button>
-        </div>
-        <p v-if="personalLoginEnabled && !workflowLocalUiEnabled" role="status">个人工作流服务尚未连接。下方可浏览公开推荐方案。</p>
-        <p v-else-if="personalLoginEnabled && !loading && !error && !cards.length" role="status">还没有个人工作流。</p>
-        <WorkflowCardRail :loading="workflowLocalUiEnabled && loading">
-          <li v-for="card in cards" :key="card.workflow.id"><WorkflowSummaryCard :workflow="card.workflow" :to="card.to" :example="card.example" @example-action="showExampleNotice" @edit="editWorkflow(card.workflow.id)" @delete="requestDelete(card.workflow.id, $event)" /></li>
+        <WorkflowCardRail :loading="false">
+          <li v-for="workflow in MY_WORKFLOWS" :key="workflow.id">
+            <WorkflowSummaryCard :workflow="workflow" example @example-action="showExampleNotice" />
+          </li>
         </WorkflowCardRail>
-        <button v-if="workflowLocalUiEnabled && nextCursor" type="button" class="workflow-showcase-control yj-control" :disabled="loading" @click="state.refresh(true)">加载更多工作流</button>
       </YjSection>
 
-      <YjSection :title="(workflowLocalUiEnabled || personalLoginEnabled) ? '推荐工作流 · 方案示意' : '推荐工作流'">
+      <YjSection title="推荐工作流 · 方案示意">
         <template #actions>
           <button type="button" class="workflow-page__view-all workflow-showcase-control yj-control"
             :aria-pressed="viewAllSelected" @click="viewAllSelected = !viewAllSelected">
@@ -195,10 +139,7 @@ const sortOptions = [
         </ul>
       </YjSection>
     </div>
-    <WorkflowDeleteDialog :target="deletion.target.value" :busy="deletion.busy.value" :uncertain="deletion.uncertain.value" :error="deletion.error.value" @cancel="cancelDelete" @confirm="deletion.confirm" @closed="restoreDeleteFocus" />
-    <WorkflowCreateDialog :show="showCreate" :busy="creating" :uncertain="createUncertain" :queryable="!!pendingCreate" :created="!!createdWorkflowId"
-      :available="workflowLocalUiEnabled" :error="error?.message"
-      @closed="restoreCreateFocus" @cancel="cancelCreate" @confirm="confirmCreate" @query="queryCreate" @enter="enterCreated" />
+    <WorkflowCreateDialog :show="showCreate" @closed="restoreCreateFocus" @cancel="cancelCreate" @confirm="confirmCreate" />
     <WorkflowCreateGuide :show="showCreateGuide" :target="createTrigger" @dismiss="closeCreateGuide" />
   </YjPage>
 </template>
@@ -293,7 +234,6 @@ const sortOptions = [
   .workflow-page__create-card[data-restored-focus]:focus-visible { outline: none; }
 }
 
-.workflow-page__notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--yj-space-3); color: var(--yj-color-text-secondary); }
 :global(.n-message:has(.workflow-example-notice) .n-message__icon > *) { color: var(--yj-color-workflow-notice-icon); }
 :global(.workflow-example-notice) { font-size: var(--yj-font-size-body); font-weight: var(--yj-font-weight-regular); color: var(--yj-color-text-secondary); }
 </style>

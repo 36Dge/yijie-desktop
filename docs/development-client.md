@@ -30,6 +30,8 @@
 
 ### 开发服务与静态制品
 
+“我的店铺”及两组工作流卡片使用内置示例。新建工作流进入临时画布，离开即释放。账号窗口仅从账号 API 加载 `/editor/` 下的前端静态文件。准备静态制品可在 `yijie-coze` 按既有 prepare/install 流程安装构建依赖，运行 `node scripts/yijie/workflow-editor.mjs build-showcase` 和 `check-showcase`。在 Desktop 运行 `python3 -B scripts/workflow_showcase.py ../yijie-coze/bin/workflow-showcase-editor/dist` 暂存对应版本。账号启动器会复用已暂存的制品，首次可从同一构建目录暂存。部署服务器只需要分发后的静态目录和 manifest 摘要。
+
 本机开发启动接口的变更为 `contract-impact = semantic`。日常账号启动器为本次运行开启 Vite。签名窗口继续在 `tauri://localhost` 下加载界面，沿用账号存储与原生 IPC。前端模块经本次启动专用的 Unix 套接字提供。只有热更新通知使用本机 `127.0.0.1:1421`。正常退出后启动器关闭服务并释放端口。端口已被占用时，启动日志会给出错误。[账号启动器](../scripts/login-local.py) · [前端开发服务](../scripts/account-dev-ui.mjs)
 
 `pnpm tauri:login-local --build-only`、登录验收、带短信次数限制的验证和迁移演练继续使用打包的静态前端。真实账号登录、原生 IPC 及个人数据在签名窗口中验证。[账号环境](personal-login-local.md)

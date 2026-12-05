@@ -3,5 +3,5 @@ import StorePage from "./StorePage.vue";
 </script>
 
 <template>
-  <StorePage example />
+  <StorePage />
 </template>

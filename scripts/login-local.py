@@ -12,12 +12,15 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import ssl
+from urllib.request import urlopen
 import subprocess
 import sys
 import uuid
 import tempfile
 import time
 from account_dev_ui import account_dev_ui
+from workflow_showcase import editor_environment
 from daily_product import APP_BUNDLE_NAME, media_environment
 from personal_signing import SigningRequired, desktop_identity, sign_desktop, sign_new_host, verified_host_hash
 
@@ -69,7 +72,7 @@ def app_env(build=BUILD):
         e["VITE_YIJIE_ACCOUNT_CANDIDATE"] = "true"
     e.update(VITE_YIJIE_ENV="local",VITE_YIJIE_LOGIN_PROFILE="phone_sms",VITE_YIJIE_CHAT_LOCAL_UI_ENABLED="true",
              VITE_YIJIE_AUTHORITATIVE_PERMISSION_UI_ENABLED="true",VITE_YIJIE_SKILL_MARKETPLACE_UI_ENABLED="true",
-             VITE_YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_MARKET_CONNECTORS_ENABLED="true",VITE_YIJIE_WORKFLOW_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
+             VITE_YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_MARKET_CONNECTORS_ENABLED="true",YIJIE_DESKTOP_NATIVE_AUTH_ENABLED="true",
              YIJIE_DESKTOP_AUTH_ENVIRONMENT="local-integration",YIJIE_DESKTOP_OIDC_ISSUER=infra.ISSUER,
              YIJIE_DESKTOP_OIDC_CLIENT_ID="yijie-personal-desktop",YIJIE_DESKTOP_API_ORIGIN="https://localhost:19443",
              YIJIE_DESKTOP_LOCAL_CA_PEM_PATH=str(infra.STATE/"ca.pem"),
@@ -336,6 +339,7 @@ def main():
     args.add_argument("--qualify-ledger",nargs=2,type=uuid.UUID,metavar=("RECEIVER_LOGIN","OPERATOR_PROOF"),help="Observe an isolated source-ledger transfer through the signed account client")
     for flag in ["prepare","build-only","configure","sms-status","authorize-sms","diagnose-sms","check-media-credential","authorize-media-credential","trust","status","stop","qualify"]:
         args.add_argument("--"+flag,action="store_true")
+    parser.add_argument("--ready", action="store_true", help="Check the running account API and its database without starting services")
     opts=parser.parse_args()
     os.umask(0o077)
     if opts.first_full_access_acceptance and (opts.verify_transfer or opts.verification_sms_limit is not None):
@@ -346,6 +350,13 @@ def main():
         parser.error("--verification-sms-limit requires an account client launch")
     if opts.qualify_ledger:
         opts.qualify=True
+    if opts.ready:
+        try:
+            ctx=ssl.create_default_context(cafile=str(infra.STATE/"ca.pem"))
+            with urlopen("https://localhost:19443/ready",context=ctx,timeout=3) as response:
+                return 0 if response.status == 204 else 1
+        except (OSError,ValueError):
+            return 1
     if opts.status or opts.trust:
         what="status" if opts.status else "trust"
         subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/personal-local.py"),what],check=True);return
@@ -387,7 +398,6 @@ def build_lock(build):
 
 def run_locked(opts):
     if opts.stop:
-        subprocess.run([sys.executable, "-B", str(ROOT.parent/"yijie-infra/scripts/account-workflows.py"), "--stop"], check=True)
         infra.compose("stop","-t","-1")
         return
     build = CANDIDATE
@@ -445,24 +455,15 @@ def run_locked(opts):
         api_args=["serve-ledger-rehearsal",run_id,*(str(x) for x in opts.qualify_ledger)]
         (receipt_dir/"native").mkdir(mode=0o700)
     api_env=infra.env()
-    workflow_env={}
+    cutover_env={}
     if not opts.qualify:
-        subprocess.run([sys.executable,"-B",str(ROOT.parent/"yijie-infra/scripts/account-workflows.py")],check=True)
-        epoch=(infra.STATE/"workflows/epoch").read_text().strip()
-        editor=ROOT.parent/"yijie-coze/bin/workflow-editor/dist"
-        registration = ROOT.parent/"yijie-infra/config/workflow-local/personal-profile.lock.json"
-        registered = json.loads(registration.read_bytes())
-        manifest = editor/"manifest.json"
-        if editor.resolve() != editor or not manifest.is_file() or manifest.resolve() != manifest or (
-            hashlib.sha256(manifest.read_bytes()).hexdigest() != registered["editor_manifest_sha256"]
-        ):
-            raise infra.LocalError("账号端编辑器与本机登记制品不符。")
-        api_env.update(YIJIE_PERSONAL_WORKFLOWS="true",YIJIE_PERSONAL_WORKFLOW_EDITOR_DIR=str(editor),
-                       YIJIE_PERSONAL_WORKFLOW_EDITOR_SHA256=registered["editor_manifest_sha256"])
-        workflow_env=dict(YIJIE_WORKFLOW_ENABLED="true",YIJIE_PERSONAL_WORKFLOW_EPOCH=str(uuid.UUID(epoch)))
+        try:
+            api_env.update(editor_environment())
+        except (OSError, ValueError, KeyError) as error:
+            print(f"工作流示例画布尚未安装或校验失败：{error}", file=sys.stderr)
     if opts.verify_transfer:
         api_env["YIJIE_ACCOUNT_PREVIEW_RUN"]=str(opts.verify_transfer)
-        workflow_env.update(YIJIE_ACCOUNT_PREVIEW_RUN=str(opts.verify_transfer),YIJIE_ACCOUNT_CUTOVER_RUN=str(opts.verify_transfer))
+        cutover_env.update(YIJIE_ACCOUNT_PREVIEW_RUN=str(opts.verify_transfer),YIJIE_ACCOUNT_CUTOVER_RUN=str(opts.verify_transfer))
     publication=contextlib.nullcontext()
     active=infra.STATE/"active-account-cutover.json"
     if active.is_file() and not opts.qualify and not opts.first_full_access_acceptance:
@@ -470,7 +471,7 @@ def run_locked(opts):
         transfer=str(uuid.UUID(marker["run"]))
         work=infra.STATE/"migrations"/transfer
         if not (work/"published.json").is_file():
-            workflow_env["YIJIE_ACCOUNT_CUTOVER_RUN"]=transfer
+            cutover_env["YIJIE_ACCOUNT_CUTOVER_RUN"]=transfer
             publication=service(api,["publish-cutover",transfer],infra.env(),cwd=API)
     executor=contextlib.nullcontext()
     if not opts.qualify and (web:=personal_web_service(runtime)):
@@ -502,7 +503,7 @@ def run_locked(opts):
             with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
             e=dict(client_env, YIJIE_PERSONAL_HOST_BINARY=str(host), YIJIE_PERSONAL_HOST_SHA256=host_digest)
             e.update(runtime)
-            e.update(workflow_env)
+            e.update(cutover_env)
             e.update(ui_env)
             if opts.qualify:
                 e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,

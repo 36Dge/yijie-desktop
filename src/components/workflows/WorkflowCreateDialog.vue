@@ -2,16 +2,11 @@
 import { computed, ref, watch } from "vue";
 import { NButton, NCard, NInput, NModal, type InputInst } from "naive-ui";
 import { inputFocusBorder } from "../../design/theme/field-borders";
-import type { WorkflowSchemas } from "../../api/workflow-native-client";
+import type { WorkflowPreviewInput } from "../../pages/workflows/workflow-preview";
 import YjIcon from "../yijie/YjIcon.vue";
 
-const props = defineProps<{
-  show: boolean; busy: boolean; uncertain: boolean; queryable: boolean;
-  created: boolean; available: boolean; error?: string;
-}>();
-const emit = defineEmits<{
-  cancel: []; closed: []; confirm: [input: WorkflowSchemas["CreateInput"]]; query: []; enter: [];
-}>();
+const props = defineProps<{ show: boolean }>();
+const emit = defineEmits<{ cancel: []; closed: []; confirm: [input: WorkflowPreviewInput] }>();
 const nameInput = ref<InputInst | null>(null);
 const name = ref("");
 const description = ref("");
@@ -20,32 +15,35 @@ const descriptionTouched = ref(false);
 const count = (text: string) => Array.from(text).length;
 const nameError = computed(() => !name.value.trim() ? "请输入工作流名称" : count(name.value.trim()) > 30 ? "工作流名称不能超过 30 个字，支持中文" : "");
 const descriptionError = computed(() => !description.value.trim() ? "请输入工作流描述" : count(description.value.trim()) > 600 ? "工作流描述不能超过 600 个字" : "");
-const locked = computed(() => props.busy || props.uncertain || props.created);
 const valid = computed(() => !nameError.value && !descriptionError.value);
-watch(() => props.show, show => {
-  if (show) { name.value = ""; description.value = ""; nameTouched.value = false; descriptionTouched.value = false; }
+watch(() => props.show, () => {
+  name.value = "";
+  description.value = "";
+  nameTouched.value = false;
+  descriptionTouched.value = false;
 });
-function cancel() { if (!props.busy && !props.uncertain) emit("cancel"); }
+function cancel() { emit("cancel"); }
 function submit() {
   nameTouched.value = true; descriptionTouched.value = true;
-  if (valid.value && !locked.value && props.available) emit("confirm", { name: name.value.trim(), description: description.value.trim() });
+  if (props.show && valid.value) emit("confirm", { name: name.value.trim(), description: description.value.trim() });
 }
 </script>
 
 <template>
   <!-- A stable focus trap returns focus once when closing, even if Tab lands during the exit transition. -->
-  <NModal :show="show" display-directive="show" :mask-closable="false" :close-on-esc="!busy && !uncertain"
+  <NModal :show="show" display-directive="show" :mask-closable="false"
     @esc="cancel" @after-enter="nameInput?.focus()" @after-leave="emit('closed')">
-    <NCard :bordered="false" role="dialog" aria-modal="true" aria-labelledby="workflow-create-title" class="workflow-create-dialog">
+    <NCard :bordered="false" role="dialog" aria-modal="true" aria-labelledby="workflow-create-title" aria-describedby="workflow-preview-notice" class="workflow-create-dialog">
     <div class="workflow-create-dialog__header">
       <h2 id="workflow-create-title">创建工作流</h2>
-      <NButton quaternary circle aria-label="关闭创建工作流" :disabled="busy || uncertain" @click="cancel"><YjIcon name="dismiss" size="sm" /></NButton>
+      <NButton quaternary circle aria-label="关闭创建工作流" @click="cancel"><YjIcon name="dismiss" size="sm" /></NButton>
     </div>
-    <form class="workflow-create-dialog__form" :aria-busy="busy" @submit.prevent="submit">
+    <form class="workflow-create-dialog__form" @submit.prevent="submit">
       <div class="workflow-create-dialog__symbol" aria-hidden="true"><YjIcon name="workflow" size="lg" /></div>
+      <p class="workflow-create-dialog__notice" id="workflow-preview-notice">本次创建仅供体验。可以编辑节点和连线，离开画布后不会保存，也不会加入“我的工作流”。</p>
       <div class="workflow-create-dialog__field">
         <label for="workflow-create-name">工作流名称 <span class="workflow-create-dialog__required" aria-hidden="true">*</span></label>
-        <NInput ref="nameInput" v-model:value="name" placeholder="请输入工作流名称" :disabled="locked" :theme-overrides="inputFocusBorder"
+        <NInput ref="nameInput" v-model:value="name" placeholder="请输入工作流名称" :theme-overrides="inputFocusBorder"
           :status="nameTouched && nameError ? 'error' : undefined"
           :input-props="{ id: 'workflow-create-name', 'aria-required': 'true', 'aria-invalid': nameTouched && !!nameError, 'aria-describedby': 'workflow-create-name-hint' }"
           @blur="nameTouched = true">
@@ -55,22 +53,18 @@ function submit() {
       </div>
       <div class="workflow-create-dialog__field">
         <label for="workflow-create-description">工作流描述 <span class="workflow-create-dialog__required" aria-hidden="true">*</span></label>
-        <NInput v-model:value="description" type="textarea" placeholder="请描述这个工作流的用途与使用场景" :disabled="locked" :theme-overrides="inputFocusBorder"
+        <NInput v-model:value="description" type="textarea" placeholder="请描述这个工作流的用途与使用场景" :theme-overrides="inputFocusBorder"
           :autosize="{ minRows: 4, maxRows: 6 }" :status="descriptionTouched && descriptionError ? 'error' : undefined"
           :input-props="{ id: 'workflow-create-description', 'aria-required': 'true', 'aria-invalid': descriptionTouched && !!descriptionError, 'aria-describedby': 'workflow-create-description-hint workflow-create-description-count' }"
           @blur="descriptionTouched = true" />
         <div class="workflow-create-dialog__description-hint">
-          <p id="workflow-create-description-hint" :class="{ 'workflow-create-dialog__error': descriptionTouched && descriptionError }" :role="descriptionTouched && descriptionError ? 'alert' : undefined">{{ descriptionTouched && descriptionError ? descriptionError : '描述会展示在“我的工作流”卡片中' }}</p>
+          <p id="workflow-create-description-hint" :class="{ 'workflow-create-dialog__error': descriptionTouched && descriptionError }" :role="descriptionTouched && descriptionError ? 'alert' : undefined">{{ descriptionTouched && descriptionError ? descriptionError : '描述仅用于本次画布体验' }}</p>
           <span id="workflow-create-description-count" class="workflow-create-dialog__count">{{ count(description) }}/600</span>
         </div>
       </div>
-      <p v-if="error" class="workflow-create-dialog__error" role="alert">{{ error }}</p>
-      <p v-if="uncertain" role="status">{{ queryable ? '创建结果尚未确认，请查询原操作后继续，避免重复创建。' : '创建结果尚未确认，尚未取得可查询的操作标识，请保留此页面。' }}</p>
       <div class="workflow-create-dialog__actions">
-        <NButton :disabled="busy || uncertain" @click="cancel">取消</NButton>
-        <NButton v-if="uncertain && queryable" type="primary" :disabled="busy" @click="emit('query')">查询创建结果</NButton>
-        <NButton v-else-if="created" type="primary" @click="emit('enter')">进入工作流</NButton>
-        <NButton v-else attr-type="submit" type="primary" :loading="busy" :disabled="!valid || uncertain || !available">{{ busy ? '创建中…' : '确认' }}</NButton>
+        <NButton @click="cancel">取消</NButton>
+        <NButton attr-type="submit" type="primary" :disabled="!valid">进入临时画布</NButton>
       </div>
     </form>
     </NCard>
@@ -83,6 +77,7 @@ function submit() {
 <style scoped>
 .workflow-create-dialog__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--yj-space-3); }
 .workflow-create-dialog__header h2 { margin: 0; font-size: var(--yj-font-size-section-title); font-weight: var(--yj-font-weight-semibold); }
+.workflow-create-dialog__notice { margin: 0; color: var(--yj-color-text-secondary); }
 .workflow-create-dialog__form { display: grid; gap: var(--yj-space-4); }
 .workflow-create-dialog__symbol { justify-self: center; display: grid; place-items: center; width: var(--yj-space-12); height: var(--yj-space-12); border-radius: var(--yj-radius-lg); background: var(--yj-color-brand-primary); color: var(--yj-color-on-brand); margin-block: var(--yj-space-1); }
 .workflow-create-dialog__symbol :deep(.yj-icon) { color: inherit; }

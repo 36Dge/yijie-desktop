@@ -104,7 +104,7 @@ dirty/floating sibling 只能用于本地候选验证，不能作为发布来源
 
 日常账号窗口复用 Vite 的 Vue、CSS 与前端模块热更新。需要整页刷新的改动只在空闲登录页自动刷新，保留进行中的认证与工作空间。Native、Host、账号服务和启动配置改动通过菜单或 ⌘Q 正常退出重开。Runtime 等预构建依赖按登记的制品核验。打包和专用验收走静态前端。[日常账号客户端](docs/development-client.md)
 
-图标由 `scripts/development-entry.swift` 和 `pnpm client:install-entry` 维护。图标会等待 Docker，账号启动器通过 Infra 的 `scripts/account-workflows.py` 管理账号工作流服务。按应用自身流程正常退出，保留服务的错误和业务数据。
+图标由 `scripts/development-entry.swift` 和 `pnpm client:install-entry` 维护。图标会等待账号与身份服务使用的 Docker。工作流画布由账号 API 分发静态文件，编辑仅在本页内存中完成。按应用自身流程正常退出，保留服务的错误和业务数据。
 
 统一使用 pnpm，不混用 npm 或 yarn。提交 `pnpm-lock.yaml` 和 `src-tauri/Cargo.lock`，不提交 `node_modules/`、`dist/`、Rust `target/`、本地环境文件或生产凭据。
 

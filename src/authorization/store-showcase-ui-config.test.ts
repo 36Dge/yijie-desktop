@@ -15,4 +15,10 @@ describe("Store showcase UI profile", () => {
       expect(isStoreShowcaseUiEnabled(environment, profile)).toBe(false);
     }
   });
+  it("enables the example page for authenticated public account profiles", () => {
+    for (const env of ["local", "staging", "production"]) {
+      expect(isStoreShowcaseUiEnabled(env, undefined, "phone_sms")).toBe(true);
+    }
+    expect(isStoreShowcaseUiEnabled("production", "demo_fast", "phone_sms")).toBe(false);
+  });
 });

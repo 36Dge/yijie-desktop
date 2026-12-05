@@ -230,10 +230,12 @@ def main():
     if args.action == "check":
         print("日常入口使用本机签名账号客户端。")
         return 0
-    if args.action in ("ready", "services-start"):
-        return subprocess.run([sys.executable, "-B", str(ROOT.parent/"yijie-infra/scripts/account-workflows.py")], cwd=ROOT).returncode
-    flags = {"build": ["--build-only"], "services-stop": ["--stop"]}.get(args.action, [])
-    return subprocess.run([sys.executable, "-B", str(ROOT/"scripts/login-local.py"), "--account-candidate", *flags], cwd=ROOT).returncode
+    account = [sys.executable, "-B", str(ROOT/"scripts/login-local.py"), "--account-candidate"]
+    if args.action == "services-start" and subprocess.run([*account, "--ready"], cwd=ROOT).returncode == 0:
+        return 0
+    flags = {"build": ["--build-only"], "services-start": ["--prepare"],
+             "services-stop": ["--stop"], "ready": ["--ready"]}.get(args.action, [])
+    return subprocess.run([*account, *flags], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":
