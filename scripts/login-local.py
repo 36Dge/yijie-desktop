@@ -478,6 +478,8 @@ def run_locked(opts):
         api_env["YIJIE_PERSONAL_WEB"]="true"
         executor=service(web[0],[],web[1])
     client_env = dict(app_env(build))
+    if not (opts.qualify or bounded_sms or opts.first_full_access_acceptance):
+        client_env["YIJIE_PERSONAL_DAILY_SESSION"] = "true"
     if opts.first_full_access_acceptance:
         # Keep the normal directory depth. The Host still denies the entire
         # signed application's data root, including the daily account data.

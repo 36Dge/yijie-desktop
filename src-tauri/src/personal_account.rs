@@ -30,6 +30,56 @@ fn directory(app: &AppHandle) -> Result<PathBuf, CommandError> {
         .map_err(|_| NativeAuthError::InvalidConfiguration.into())
 }
 
+fn logout_marker_name() -> &'static str {
+    if personal::daily_session() {
+        "logout-pending"
+    } else {
+        "verification-logout-pending"
+    }
+}
+
+fn persist_logout_marker(
+    folder: &std::path::Path,
+    marker: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(folder)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .custom_flags(libc::O_NOFOLLOW)
+        .write(true)
+        .mode(0o600)
+        .open(marker)?
+        .sync_all()
+}
+
+#[cfg(test)]
+#[test]
+fn personal_logout_marker_is_repeatable_and_contains_no_account_data() {
+    let folder = std::env::temp_dir().join(format!("yijie-logout-{}", Uuid::now_v7()));
+    let marker = folder.join("logout-pending");
+    persist_logout_marker(&folder, &marker).unwrap();
+    persist_logout_marker(&folder, &marker).unwrap();
+    assert_eq!(std::fs::metadata(&marker).unwrap().len(), 0);
+    std::fs::remove_file(marker).unwrap();
+    std::fs::remove_dir(folder).unwrap();
+}
+
+#[tauri::command]
+pub(crate) async fn personal_restore_session(
+    webview: tauri::Webview,
+    auth: State<'_, NativeAuthRuntime>,
+) -> Result<Option<personal::VerifiedSession>, CommandError> {
+    if webview.label() != "main" {
+        return Err(NativeAuthError::Disabled.into());
+    }
+    let marker = directory(webview.app_handle())?.join(logout_marker_name());
+    auth.restore_personal_session(&marker)
+        .await
+        .map_err(Into::into)
+}
+
 #[tauri::command]
 pub(crate) async fn personal_login(
     app: AppHandle,
@@ -41,9 +91,9 @@ pub(crate) async fn personal_login(
     if webview.label() != "main" {
         return Err(NativeAuthError::Disabled.into());
     }
-    let folder = directory(&app)?;
+    let marker = directory(&app)?.join(logout_marker_name());
     let channel = on_link_ready.map(|id| id.channel_on(webview));
-    let nickname = auth.personal_login(&folder.join("logout-pending"), |epoch| {
+    let nickname = auth.personal_login(&marker, |epoch| {
         channel.is_some_and(|c| c.send(epoch).is_ok())
     })
     .await?;
@@ -104,9 +154,11 @@ pub(crate) async fn personal_cancel_login(
 pub(crate) async fn personal_open_workspace(
     app: AppHandle,
     auth: State<'_, NativeAuthRuntime>,
+    exit: State<'_, crate::chat::exit_owner::ExitOwner>,
     selected: Option<Uuid>,
 ) -> Result<personal::Workspace, CommandError> {
     let folder = directory(&app)?;
+    let _opening = exit.personal_workspace_guard().await?;
     let ws = auth.personal_workspace(selected).await?;
     let receiving = crate::personal_migration::preparing_receiver(ws)?;
     if ledger_rehearsal_run().is_some() {
@@ -547,22 +599,20 @@ pub(crate) async fn personal_read_balance(
 pub(crate) async fn personal_logout(
     app: AppHandle,
     auth: State<'_, NativeAuthRuntime>,
+    exit: State<'_, crate::chat::exit_owner::ExitOwner>,
 ) -> Result<(), CommandError> {
     let folder = directory(&app)?;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(&folder).map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
-    let marker = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .custom_flags(libc::O_NOFOLLOW)
-        .write(true)
-        .mode(0o600)
-        .open(folder.join("logout-pending"))
-        .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
-    marker
-        .sync_all()
-        .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
+    let marker_path = folder.join(logout_marker_name());
+    let marker_saved = persist_logout_marker(&folder, &marker_path).is_ok();
     auth.personal_lock().await?;
+    // When the file cannot record the intent, try the IdP and Keychain before
+    // any fallible Host cleanup. The local workspace stays locked on error.
+    let early_revocation = if marker_saved {
+        None
+    } else {
+        Some(auth.finish_personal_logout().await)
+    };
+    let _workspace = exit.personal_workspace_guard().await?;
     if let Some(chat) = app.try_state::<ChatRuntime>() {
         chat.lifecycle
             .transition(crate::chat::lifecycle::Phase::Stopping);
@@ -581,10 +631,15 @@ pub(crate) async fn personal_logout(
             .await
             .map_err(|_| NativeAuthError::TransportFailed)?;
     }
-    auth.finish_personal_logout().await?;
-    std::fs::remove_file(folder.join("logout-pending"))
-        .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
-    app.state::<crate::chat::exit_owner::ExitOwner>()
-        .reopen_personal_login(app.clone());
+    match early_revocation {
+        Some(result) => result?,
+        None => auth.finish_personal_logout().await?,
+    }
+    match std::fs::remove_file(marker_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(NativeAuthError::SecureStorageUnavailable.into()),
+    }
+    exit.reopen_personal_login(app.clone());
     Ok(())
 }

@@ -490,6 +490,7 @@ pub fn run() {
         chat::schedules::ipc_commands_generated::schedule_confirm_rerun_v1,
         runtime_health,
         personal_account::personal_login,
+        personal_account::personal_restore_session,
         personal_account::personal_copy_login_link,
         personal_account::personal_cancel_login,
         personal_account::personal_open_workspace,

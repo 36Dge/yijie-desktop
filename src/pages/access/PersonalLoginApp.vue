@@ -14,7 +14,7 @@ type Preview = {run:string;opening:number;staged_rows:number;source_net:number;p
 const preview=ref<Preview|null>(null);
 const previewValue=ref<HTMLElement|null>(null);
 const points=(amount:number)=>(amount/100).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
-const phase = ref<LoginGuidePhase | "preview" | "ready">("login");
+const phase = ref<LoginGuidePhase | "preview" | "ready">("restoring");
 const note = ref("");
 const linkAttempt = ref<number | null>(null);
 const copying = ref(false);
@@ -99,10 +99,51 @@ function workspaceMessage(error: unknown) {
   return "个人工作空间暂时无法打开。";
 }
 
+async function openVerifiedWorkspace(epoch: number) {
+  try {
+    await openWorkspace(epoch);
+  } catch (error) {
+    if (epoch !== generation) return;
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "native_auth_signed_out" || code === "native_auth_session_expired") {
+      await logout();
+      return;
+    }
+    phase.value = "recover";
+    note.value = workspaceMessage(error);
+  }
+}
+
+async function restoreSession() {
+  const epoch = ++generation;
+  phase.value = "restoring";
+  note.value = "";
+  try {
+    const session = await invoke<{ nickname: string | null } | null>("personal_restore_session");
+    if (epoch !== generation) return;
+    if (session === null) {
+      phase.value = "login";
+      return;
+    }
+    verifiedNickname = session.nickname;
+    await openVerifiedWorkspace(epoch);
+  } catch (error) {
+    if (epoch !== generation) return;
+    // An already running development build can receive the new page before its native restart.
+    if (error === "Command personal_restore_session not found") {
+      phase.value = "login";
+      return;
+    }
+    phase.value = "restore-failed";
+    note.value = (error as { code?: string } | null)?.code === "native_auth_secure_storage_unavailable"
+      ? "登录钥匙串暂不可用。请解锁后重试。"
+      : "暂时无法恢复登录。请确认账号服务可用后重试。";
+  }
+}
+
 async function begin() {
   if (phase.value !== "login") return;
   const epoch = ++generation;
-  let verified = false;
   linkAttempt.value = null;
   copying.value = false;
   note.value = "";
@@ -117,19 +158,15 @@ async function begin() {
     verifiedNickname = nickname;
     linkAttempt.value = null;
     note.value = "";
-    verified = true;
-    await openWorkspace(epoch);
+    await openVerifiedWorkspace(epoch);
   } catch (error) {
     if (epoch === generation) {
       linkAttempt.value = null;
-      phase.value = verified ? "recover" : "login";
-      if (verified) note.value = workspaceMessage(error);
-      else {
-        const code = (error as {code?: string} | null)?.code;
-        note.value = code === "native_auth_login_cancelled" ? "已取消本次登录。"
-          : code === "native_auth_session_expired" ? "登录链接已过期，请重新登录。"
-          : "登录尚未完成，请点击登录重新打开浏览器。";
-      }
+      phase.value = "login";
+      const code = (error as {code?: string} | null)?.code;
+      note.value = code === "native_auth_login_cancelled" ? "已取消本次登录。"
+        : code === "native_auth_session_expired" ? "登录链接已过期，请重新登录。"
+        : "登录尚未完成，请点击登录重新打开浏览器。";
     }
   }
 }
@@ -147,16 +184,13 @@ async function copyLoginLink() {
   }
 }
 async function retryWorkspace() {
+  if (phase.value === "restore-failed") return restoreSession();
   if (phase.value !== "recover") return;
-  const epoch = generation;
   note.value = "";
-  try { await openWorkspace(epoch); }
-  catch (error) {
-    if (epoch === generation) { phase.value = "recover"; note.value = workspaceMessage(error); }
-  }
+  await openVerifiedWorkspace(generation);
 }
 async function cancel(restart = false) {
-  if (phase.value !== "waiting" && phase.value !== "opening") return;
+  if (phase.value !== "waiting") return;
   const epoch = ++generation;
   clearAccount();
   linkAttempt.value = null;
@@ -193,7 +227,7 @@ async function logout() {
   mounted.value?.unmount();
   mounted.value=null;
   try { await invoke("personal_logout"); }
-  catch { note.value="本机已锁定，退出尚未完成。请检查网络与钥匙串后重试。"; }
+  catch { note.value="退出账号尚未完成。请检查网络和本机存储后重试。"; }
   finally { logoutPending = false; }
 }
 
@@ -208,6 +242,7 @@ onMounted(() => {
   window.addEventListener(personalLogoutEvent, logout);
   void invoke<boolean>("personal_qualification_enabled").then(value => {qualifyEnabled.value=value;}).catch(() => {});
   window.history.replaceState(null, "", "/login");
+  void restoreSession();
 });
 onBeforeUnmount(() => {
   if (import.meta.env.DEV) window.removeEventListener(personalPageReloadEvent, protectActiveSession);

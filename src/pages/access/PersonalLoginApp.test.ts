@@ -4,6 +4,7 @@ import { createPinia } from "pinia";
 import { afterEach, expect, it, vi } from "vitest";
 import Login from "./PersonalLoginApp.vue";
 import { personalPageReloadEvent } from "../../authorization/personal-profile";
+import { personalLogoutEvent } from "../../authorization/personal-logout";
 import { personalAccountLabel } from "../../authorization/personal-workspace";
 
 const { invoke, usePermissionStore, replace } = vi.hoisted(() => ({
@@ -18,8 +19,15 @@ afterEach(() => { vi.resetAllMocks(); });
 const pageMayReload = () => window.dispatchEvent(new Event(personalPageReloadEvent, { cancelable: true }));
 const mountLogin = () => mount(Login, { global: { plugins: [createPinia()] } });
 
+function pendingRestore() {
+  type Session = { nickname: string | null };
+  let resolve!: (session: Session) => void;
+  const promise = new Promise<Session>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 it("shows the welcome title and keeps both policy labels inert", async () => {
-  invoke.mockResolvedValue(false);
+  invoke.mockImplementation(async op => op === "personal_restore_session" ? null : false);
   const wrapper = mountLogin();
   try {
     await flushPromises();
@@ -43,6 +51,7 @@ it("shows the welcome title and keeps both policy labels inert", async () => {
 it("waits for a click, copies the pending link, and retires old attempts on restart or cancel", async () => {
   const attempts: { ready: (id: number) => void; finish: () => void }[] = [];
   invoke.mockImplementation((op: string, args) => {
+    if (op === "personal_restore_session") return Promise.resolve(null);
     if (op === "personal_qualification_enabled") return Promise.resolve(false);
     if (op === "personal_login") return new Promise<void>(finish => {
       attempts.push({ ready: args.onLinkReady.onmessage, finish });
@@ -91,11 +100,13 @@ it("waits for a click, copies the pending link, and retires old attempts on rest
 
 it("returns to the guide when the user goes back from the browser", async () => {
   invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return null;
     if (op === "personal_login") throw { code: "native_auth_login_cancelled" };
     return false;
   });
   const wrapper = mountLogin();
   try {
+    await flushPromises();
     await wrapper.get("button").trigger("click");
     await flushPromises();
     expect(wrapper.get('[role="status"]').text()).toContain("已取消");
@@ -109,6 +120,7 @@ it("opens the verified personal workspace when the account has several membershi
   const tenant = "2cb364ee-f10a-4c2f-a15f-ceb238b01a3d";
   const workspace = { tenant_id: tenant, user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
   invoke.mockImplementation(async (action: string) => {
+    if (action === "personal_restore_session") return null;
     if (action === "personal_qualification_enabled") return false;
     if (action === "personal_read_transfer_preview" || action === "personal_migration_preferences") return null;
     if (action === "personal_login") return;
@@ -126,6 +138,7 @@ it("opens the verified personal workspace when the account has several membershi
   usePermissionStore.mockReturnValue(permissions);
   const wrapper = mountLogin();
   try {
+    await flushPromises();
     await wrapper.get("button").trigger("click");
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/chat"));
     expect(permissions.selectTenant).toHaveBeenCalledExactlyOnceWith(tenant);
@@ -153,6 +166,7 @@ it("lets a receiver retry the workspace after handover with the existing login",
     selectedTenantId: workspace.tenant_id, hasCapability: () => true });
   const wrapper = mountLogin();
   try {
+    await flushPromises();
     await wrapper.get("button").trigger("click");
     await flushPromises();
     expect(wrapper.get('[role="status"]').text()).toContain("你的资料正在交接");
@@ -165,6 +179,146 @@ it("lets a receiver retry the workspace after handover with the existing login",
     expect(personalAccountLabel()).toBe("用户(138****0001)");
     expect(invoke).toHaveBeenCalledWith("personal_login", expect.objectContaining({includeNickname: true}));
     expect(invoke.mock.calls.filter(([op]) => op === "personal_login")).toHaveLength(1);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("resumes a saved account through the verified workspace without opening the browser", async () => {
+  const workspace = { tenant_id: "2cb364ee-f10a-4c2f-a15f-ceb238b01a3d", user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
+  const restored = pendingRestore();
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return restored.promise;
+    if (op === "personal_open_workspace") return workspace;
+    if (op === "personal_qualification_enabled") return false;
+    if (op === "personal_read_transfer_preview" || op === "personal_migration_preferences") return null;
+    throw Error("unexpected account operation");
+  });
+  usePermissionStore.mockReturnValue({ ensureInitialized: vi.fn(), isReady: true,
+    selectedTenantId: workspace.tenant_id, hasCapability: (key: string) => key === "task.create" });
+  const wrapper = mountLogin();
+  try {
+    expect(wrapper.get('[role="status"]').text()).toBe("正在恢复登录…");
+    expect(wrapper.find("button").exists()).toBe(false);
+    expect(pageMayReload()).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("personal_open_workspace", expect.anything());
+    restored.resolve({ nickname: "用户(138****0001)" });
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/chat"));
+    expect(personalAccountLabel()).toBe("用户(138****0001)");
+    expect(invoke).toHaveBeenCalledWith("personal_open_workspace", { selected: null });
+    expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_login");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it.each([
+  ["native_auth_transport_failed", "账号服务"],
+  ["native_auth_secure_storage_unavailable", "钥匙串"],
+])("retries session restoration after %s", async (code, reason) => {
+  let attempts = 0;
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session" && ++attempts === 1) throw { code };
+    return null;
+  });
+  const wrapper = mountLogin();
+  try {
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain(reason);
+    const retry = wrapper.get("button.primary");
+    expect(retry.text()).toBe("重试恢复登录");
+    await retry.trigger("click");
+    await flushPromises();
+    expect(attempts).toBe(2);
+    expect(wrapper.get("button.primary").text()).toBe("登录");
+    const operations = invoke.mock.calls.map(([op]) => op);
+    expect(operations).not.toContain("personal_login");
+    expect(operations).not.toContain("personal_logout");
+    expect(operations).not.toContain("personal_open_workspace");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("keeps the workspace closed when logout overtakes startup restoration", async () => {
+  const restored = pendingRestore();
+  invoke.mockImplementation(async (op: string) => op === "personal_restore_session" ? restored.promise : null);
+  const wrapper = mountLogin();
+  try {
+    window.dispatchEvent(new Event(personalLogoutEvent));
+    restored.resolve({ nickname: null });
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("personal_logout");
+    expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_open_workspace");
+    expect(personalAccountLabel()).toBe("");
+    expect(replace).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("asks before signing out while a restored workspace is opening", async () => {
+  let finishOpening!: () => void;
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return { nickname: null };
+    if (op === "personal_open_workspace") return new Promise<void>(resolve => { finishOpening = resolve; });
+    return null;
+  });
+  const wrapper = mountLogin();
+  const dialog = () => {
+    const element = document.querySelector<HTMLElement>('[role="alertdialog"]');
+    return element && getComputedStyle(element).display !== "none" ? element : null;
+  };
+  const clickSwitch = () => wrapper.get('button[aria-haspopup="dialog"]').trigger("click");
+  try {
+    await flushPromises();
+    await clickSwitch();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    dialog()!.querySelector<HTMLButtonElement>(".logout-dialog__cancel")!.click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(invoke).not.toHaveBeenCalledWith("personal_logout");
+    expect(wrapper.get('[role="status"]').text()).toContain("正在打开个人工作空间");
+    await clickSwitch();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    dialog()!.querySelector<HTMLButtonElement>(".logout-dialog__confirm")!.click();
+    await flushPromises();
+    finishOpening();
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("personal_logout");
+    expect(replace).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("closes a restored session when the workspace service requires a new login", async () => {
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return { nickname: null };
+    if (op === "personal_open_workspace") throw { code: "native_auth_session_expired" };
+    return null;
+  });
+  const wrapper = mountLogin();
+  try {
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("personal_logout");
+    expect(usePermissionStore).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(personalAccountLabel()).toBe("");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("keeps interactive login available on a native build predating session restoration", async () => {
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") throw "Command personal_restore_session not found";
+    return false;
+  });
+  const wrapper = mountLogin();
+  try {
+    await flushPromises();
+    expect(wrapper.get("button.primary").text()).toBe("登录");
+    expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_login");
   } finally {
     wrapper.unmount();
   }

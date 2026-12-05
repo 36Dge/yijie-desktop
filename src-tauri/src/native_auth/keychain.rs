@@ -147,7 +147,12 @@ impl ProtectedKeychainStore {
                 })
                 .unwrap_or_else(|| {
                     if super::personal::requested() {
-                        ("ai.yijie.feat178.native-auth", KEYCHAIN_ACCOUNT)
+                        let account = if super::personal::daily_session() {
+                            KEYCHAIN_ACCOUNT
+                        } else {
+                            "verification-refresh-token-family-v2"
+                        };
+                        ("ai.yijie.feat178.native-auth", account)
                     } else {
                         (KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
                     }

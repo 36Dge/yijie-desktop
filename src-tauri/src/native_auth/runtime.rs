@@ -113,7 +113,8 @@ struct AuthService {
     local_whitelist: Option<LocalWhitelistConfig>,
     storage_blocked: Mutex<bool>,
     login_lock: Mutex<()>,
-    refresh_lock: Mutex<()>,
+    // One exchange and its Keychain write finish together. Normal exit seals this gate.
+    refresh_closed: Mutex<bool>,
 }
 
 #[async_trait::async_trait]
@@ -261,7 +262,7 @@ impl NativeAuthRuntime {
                                 local_whitelist,
                                 storage_blocked: Mutex::new(false),
                                 login_lock: Mutex::new(()),
-                                refresh_lock: Mutex::new(()),
+                                refresh_closed: Mutex::new(false),
                             }))
                         }
                         _ => RuntimeMode::Invalid,
@@ -635,6 +636,12 @@ impl NativeAuthRuntime {
         }
     }
 
+    pub(crate) async fn finish_session_writes_for_exit(&self) {
+        if let RuntimeMode::Ready(service) = &self.mode {
+            service.close_session_writes().await;
+        }
+    }
+
     #[cfg(feature = "feat128-s10-runtime")]
     pub(crate) fn feat128_s10d_activate_authority(&self) -> Result<(), &'static str> {
         if self.feat128_s10d_authority.swap(true, Ordering::SeqCst) {
@@ -679,7 +686,7 @@ impl NativeAuthRuntime {
                 local_whitelist: None,
                 storage_blocked: Mutex::new(false),
                 login_lock: Mutex::new(()),
-                refresh_lock: Mutex::new(()),
+                refresh_closed: Mutex::new(false),
             })),
             #[cfg(feature = "feat128-s10-runtime")]
             feat128_s10d_authority: Arc::new(AtomicBool::new(false)),
@@ -1013,6 +1020,18 @@ fn days_from_civil(year: u32, month: u32, day: u32) -> Option<i64> {
 }
 
 impl AuthService {
+    async fn session_write(&self) -> Result<tokio::sync::MutexGuard<'_, bool>, NativeAuthError> {
+        let closed = self.refresh_closed.lock().await;
+        if *closed {
+            return Err(NativeAuthError::LoginCancelled);
+        }
+        Ok(closed)
+    }
+
+    async fn close_session_writes(&self) {
+        *self.refresh_closed.lock().await = true;
+    }
+
     async fn list_my_tenants(&self) -> Result<OperationResponse, NativeAuthError> {
         let first_token = self.access_token(None).await?;
         let first = self.transport.list_my_tenants(&first_token).await?;
@@ -1151,7 +1170,13 @@ impl AuthService {
         tokens: super::oidc::IssuedTokens,
     ) -> Result<AuthStatus, NativeAuthError> {
         let issued_refresh = tokens.refresh_token.clone();
-        let _refresh_guard = self.refresh_lock.lock().await;
+        let _refresh_guard = match self.session_write().await {
+            Ok(guard) => guard,
+            Err(error) => {
+                self.oidc.revoke(&issued_refresh).await;
+                return Err(error);
+            }
+        };
         let now = match epoch_seconds() {
             Ok(now) => now,
             Err(error) => {
@@ -1204,7 +1229,7 @@ impl AuthService {
 
     async fn logout(&self) -> Result<AuthStatus, NativeAuthError> {
         let _login_guard = self.login_lock.lock().await;
-        let _refresh_guard = self.refresh_lock.lock().await;
+        let _refresh_guard = self.session_write().await?;
         *self.storage_blocked.lock().await = true;
         *self.access.lock().await = None;
         let refresh = self.load_bound_refresh().await?;
@@ -1218,7 +1243,7 @@ impl AuthService {
     }
 
     async fn status(&self) -> Result<AuthStatus, NativeAuthError> {
-        if personal::requested() && !personal::fresh() {
+        if personal::requested() && !personal::verified() {
             return Ok(AuthStatus::SignedOut);
         }
         if *self.storage_blocked.lock().await {
@@ -1227,7 +1252,7 @@ impl AuthService {
         if self.access.lock().await.is_some() {
             return Ok(AuthStatus::SignedIn);
         }
-        let _refresh_guard = self.refresh_lock.lock().await;
+        let _refresh_guard = self.session_write().await?;
         if *self.storage_blocked.lock().await {
             return Ok(AuthStatus::SignedOut);
         }
@@ -1249,7 +1274,7 @@ impl AuthService {
         &self,
         rejected_token: Option<&SecretValue>,
     ) -> Result<SecretValue, NativeAuthError> {
-        if personal::requested() && !personal::fresh() {
+        if personal::requested() && !personal::verified() {
             return Err(NativeAuthError::SignedOut);
         }
         if *self.storage_blocked.lock().await {
@@ -1261,7 +1286,7 @@ impl AuthService {
             }
         }
 
-        let _refresh_guard = self.refresh_lock.lock().await;
+        let _refresh_guard = self.session_write().await?;
         if *self.storage_blocked.lock().await {
             return Err(NativeAuthError::SignedOut);
         }
@@ -1275,6 +1300,16 @@ impl AuthService {
             }
         }
 
+        self.refresh_stored_session(false)
+            .await
+            .map(|(access, _)| access)
+    }
+
+    // The caller holds the session write guard across the exchange and durable rotation.
+    async fn refresh_stored_session(
+        &self,
+        read_nickname: bool,
+    ) -> Result<(SecretValue, Option<String>), NativeAuthError> {
         let mut stored = self
             .load_bound_refresh()
             .await?
@@ -1286,7 +1321,7 @@ impl AuthService {
         }
 
         let current_refresh = SecretValue::new(stored.refresh_token.clone());
-        let tokens = match self.oidc.refresh(&current_refresh).await {
+        let (tokens, nickname) = match self.oidc.refresh(&current_refresh, read_nickname).await {
             Ok(tokens) => tokens,
             Err(RefreshFailure::InvalidGrant) => {
                 self.revoke_and_clear_refresh(&self.oidc, &current_refresh)
@@ -1306,7 +1341,7 @@ impl AuthService {
             token: tokens.access_token,
             expires_at: Instant::now() + tokens.expires_in,
         });
-        Ok(access)
+        Ok((access, nickname))
     }
 
     async fn usable_access_token(&self) -> Option<SecretValue> {
@@ -1355,7 +1390,7 @@ impl AuthService {
         &self,
         rejected_token: &SecretValue,
     ) -> Result<bool, NativeAuthError> {
-        let _refresh_guard = self.refresh_lock.lock().await;
+        let _refresh_guard = self.session_write().await?;
         if let Some(current) = self.access.lock().await.as_ref() {
             if !constant_time_equal(current.token.expose(), rejected_token.expose()) {
                 return Ok(false);
@@ -1599,7 +1634,7 @@ mod tests {
             local_whitelist: None,
             storage_blocked: Mutex::new(false),
             login_lock: Mutex::new(()),
-            refresh_lock: Mutex::new(()),
+            refresh_closed: Mutex::new(false),
         };
         (service, store)
     }
@@ -1612,6 +1647,90 @@ mod tests {
             now - 5,
             now + 10,
         )
+    }
+
+    #[tokio::test]
+    async fn normal_exit_waits_for_rotation_and_keeps_the_saved_session() {
+        let mut record = stored(epoch_seconds().unwrap());
+        let store = Arc::new(TestRefreshTokenStore::new(&record).unwrap());
+        let (mut service, _) = service(RefreshTokenRecord::Missing);
+        service.store = store.clone();
+        let writing = service.session_write().await.unwrap();
+
+        let closing = service.close_session_writes();
+        tokio::pin!(closing);
+        tokio::select! {
+            biased;
+            _ = &mut closing => panic!("quit finished while a session write was active"),
+            _ = std::future::ready(()) => {}
+        }
+        let rotated = SecretValue::new("rotated-test-refresh".to_owned());
+        record.refresh_token = rotated.expose().to_owned();
+        let revoker = TestRevoker {
+            revoked: StdMutex::new(Vec::new()),
+        };
+        service
+            .save_rotated_refresh(&revoker, &record, &rotated)
+            .await
+            .unwrap();
+        drop(writing);
+
+        closing.await;
+        assert!(matches!(
+            service.session_write().await,
+            Err(NativeAuthError::LoginCancelled)
+        ));
+        let RefreshTokenRecord::Current(saved) = store.load().await.unwrap() else {
+            panic!("normal quit discarded the saved session");
+        };
+        assert!(constant_time_equal(&saved.refresh_token, rotated.expose()));
+        assert!(revoker.revoked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn personal_startup_preserves_credentials_during_verification_and_pending_logout() {
+        let (service, store) = service(RefreshTokenRecord::Current(stored(
+            epoch_seconds().unwrap(),
+        )));
+        let marker = std::env::temp_dir().join(format!("yijie-logout-{}", uuid::Uuid::now_v7()));
+        assert!(service
+            .restore_at_startup(false, &marker)
+            .await
+            .unwrap()
+            .is_none());
+        std::fs::File::create_new(&marker).unwrap();
+        assert!(service
+            .restore_at_startup(true, &marker)
+            .await
+            .unwrap()
+            .is_none());
+        std::fs::remove_file(marker).unwrap();
+
+        assert!(store.record.lock().unwrap().is_some());
+        assert_eq!(store.deletes.load(Ordering::Relaxed), 0);
+        assert!(service.access.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn personal_startup_requires_login_for_missing_and_expired_credentials() {
+        let (empty, _) = service(RefreshTokenRecord::Missing);
+        let _empty_guard = empty.session_write().await.unwrap();
+        assert!(matches!(
+            empty.refresh_stored_session(true).await,
+            Err(NativeAuthError::SignedOut)
+        ));
+
+        let now = epoch_seconds().unwrap();
+        let mut expired = stored(now);
+        expired.absolute_expires_at_epoch_seconds = now;
+        let (expired, store) = service(RefreshTokenRecord::Current(expired));
+        let _expired_guard = expired.session_write().await.unwrap();
+        assert!(matches!(
+            expired.refresh_stored_session(true).await,
+            Err(NativeAuthError::SessionExpired)
+        ));
+        assert_eq!(store.deletes.load(Ordering::Relaxed), 1);
+        assert!(expired.access.lock().await.is_none());
     }
 
     #[test]
@@ -1757,7 +1876,7 @@ mod tests {
             expires_at: Instant::now() + Duration::from_secs(600),
         });
 
-        let refresh_guard = service.refresh_lock.lock().await;
+        let refresh_guard = service.session_write().await.unwrap();
         let invalidating_service = service.clone();
         let invalidation = tokio::spawn(async move {
             invalidating_service

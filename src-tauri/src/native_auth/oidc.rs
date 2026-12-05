@@ -1,7 +1,7 @@
 use super::{NativeAuthConfig, NativeAuthError, SecretValue};
 use openidconnect::core::{
-    CoreClient, CoreJsonWebKeySet, CoreJwsSigningAlgorithm, CoreResponseType, CoreRevocableToken,
-    CoreTokenType,
+    CoreClient, CoreIdTokenClaims, CoreJsonWebKeySet, CoreJwsSigningAlgorithm, CoreResponseType,
+    CoreRevocableToken, CoreTokenResponse, CoreTokenType,
 };
 use openidconnect::{
     AccessTokenHash, AuthUrl, AuthenticationFlow, AuthorizationCode, ClientId, CsrfToken,
@@ -164,11 +164,7 @@ impl OidcClient {
             {
                 return Err(NativeAuthError::AuthenticationFailed);
             }
-            claims.nickname()
-                .and_then(|claim| claim.get(None))
-                .map(|value| value.as_str())
-                .filter(|value| is_masked_sms_nickname(value))
-                .map(str::to_owned)
+            sms_nickname(claims)
         } else {
             None
         };
@@ -200,11 +196,19 @@ impl OidcClient {
         Ok((issued, nickname))
     }
 
-    pub async fn refresh(
+    pub(super) async fn refresh(
         &self,
         current_refresh_token: &SecretValue,
-    ) -> Result<IssuedTokens, RefreshFailure> {
-        let jwks = self.jwks.read().await.clone().unwrap_or_default();
+        read_nickname: bool,
+    ) -> Result<(IssuedTokens, Option<String>), RefreshFailure> {
+        let jwks = if read_nickname {
+            // Fetch before rotation so an unavailable identity service is safe to retry.
+            self.fetch_jwks()
+                .await
+                .map_err(|_| RefreshFailure::Failed)?
+        } else {
+            self.jwks.read().await.clone().unwrap_or_default()
+        };
         let client = self
             .build_client(jwks, None)
             .map_err(|_| RefreshFailure::Failed)?;
@@ -240,7 +244,12 @@ impl OidcClient {
             self.revoke(current_refresh_token).await;
             return Err(RefreshFailure::InvalidGrant);
         }
-        Ok(issued)
+        let nickname = if read_nickname {
+            refreshed_sms_nickname(&client, &response)
+        } else {
+            None
+        };
+        Ok((issued, nickname))
     }
 
     pub async fn revoke(&self, refresh_token: &SecretValue) {
@@ -338,6 +347,45 @@ impl OidcClient {
         }
         Ok(jwks)
     }
+}
+
+fn sms_nickname(claims: &CoreIdTokenClaims) -> Option<String> {
+    claims
+        .nickname()?
+        .get(None)
+        .map(|value| value.as_str())
+        .filter(|value| is_masked_sms_nickname(value))
+        .map(str::to_owned)
+}
+
+fn refreshed_sms_nickname(
+    client: &ConfiguredClient,
+    response: &CoreTokenResponse,
+) -> Option<String> {
+    let id_token = response.id_token()?;
+    let verifier = client
+        .id_token_verifier()
+        .set_allowed_algs(vec![CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256]);
+    // Refresh has no new browser nonce. This ID token supplies only a display
+    // name. The account API independently authorizes the access token.
+    let claims = id_token
+        .claims(&verifier, |_: Option<&Nonce>| Ok(()))
+        .ok()?;
+    if claims.auth_context_ref().map(|value| value.as_str()) != Some("urn:yijie:assurance:sms") {
+        return None;
+    }
+    if let Some(expected) = claims.access_token_hash() {
+        let actual = AccessTokenHash::from_token(
+            response.access_token(),
+            id_token.signing_alg().ok()?,
+            id_token.signing_key(&verifier).ok()?,
+        )
+        .ok()?;
+        if &actual != expected {
+            return None;
+        }
+    }
+    sms_nickname(claims)
 }
 
 fn is_masked_sms_nickname(value: &str) -> bool {

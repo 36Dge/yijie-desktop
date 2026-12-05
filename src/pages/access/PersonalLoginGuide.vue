@@ -1,5 +1,5 @@
 <script lang="ts">
-export type LoginGuidePhase = "login" | "waiting" | "resetting" | "opening" | "recover" | "closing";
+export type LoginGuidePhase = "restoring" | "restore-failed" | "login" | "waiting" | "resetting" | "opening" | "recover" | "closing";
 </script>
 
 <script setup lang="ts">
@@ -45,16 +45,16 @@ watch(() => props.phase, phase => {
           <button type="button" class="text-button cancel" @click="$emit('cancel')">取消登录</button>
         </div>
       </template>
-      <template v-else-if="phase === 'recover'">
-        <button type="button" class="primary" @click="$emit('retryWorkspace')">重试打开工作空间</button>
+      <template v-else-if="phase === 'opening' || phase === 'recover' || phase === 'restore-failed'">
+        <button v-if="phase !== 'opening'" type="button" class="primary" @click="$emit('retryWorkspace')">{{ phase === 'restore-failed' ? '重试恢复登录' : '重试打开工作空间' }}</button>
         <button type="button" class="text-button cancel" aria-haspopup="dialog" @click="confirmSwitch = true">切换账号</button>
         <YjLogoutDialog v-model:show="confirmSwitch" description="退出本次登录后，可以使用其他账号打开工作空间。" @confirm="$emit('logout')" />
       </template>
       <button v-else-if="phase === 'closing'" type="button" class="secondary" @click="$emit('logout')">重试退出</button>
-      <button v-else-if="phase === 'opening'" type="button" class="text-button" @click="$emit('cancel')">取消</button>
       <p class="notice" role="status">
         <template v-if="note">{{ note }}</template>
         <span v-else-if="phase === 'waiting'" class="sr-only">请在浏览器中完成手机号验证。</span>
+        <template v-else-if="phase === 'restoring'">正在恢复登录…</template>
         <template v-else-if="phase === 'opening'">正在打开个人工作空间…</template>
         <template v-else-if="phase === 'resetting'">正在结束本次登录…</template>
       </p>

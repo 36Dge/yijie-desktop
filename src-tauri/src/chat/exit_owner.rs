@@ -133,6 +133,7 @@ pub(crate) struct ExitOwner {
     reopen_login: AtomicBool,
     started: AtomicBool,
     ready: AtomicBool,
+    personal_workspace: tokio::sync::Mutex<()>,
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 impl ExitOwner {
@@ -143,23 +144,55 @@ impl ExitOwner {
         self.reopen_login.store(true, Ordering::SeqCst);
         self.request(app);
     }
-    pub(crate) fn request(&self, app: tauri::AppHandle) {
-        if crate::native_auth::personal::requested() && app.try_state::<ChatRuntime>().is_none() {
-            self.ready.store(true, Ordering::SeqCst);
-            app.exit(if self.reopen_login.load(Ordering::SeqCst) {
-                87
-            } else {
-                0
-            });
-            return;
+    pub(crate) async fn personal_workspace_guard(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, ()>, crate::native_auth::NativeAuthError> {
+        let guard = self.personal_workspace.lock().await;
+        if self.started.load(Ordering::SeqCst) {
+            return Err(crate::native_auth::NativeAuthError::LoginCancelled);
         }
-        app.state::<ChatRuntime>()
-            .lifecycle
-            .transition(Phase::Stopping);
+        Ok(guard)
+    }
+
+    async fn finish_exit(&self, app: &tauri::AppHandle) {
+        if crate::native_auth::personal::requested() {
+            app.state::<crate::native_auth::NativeAuthRuntime>()
+                .finish_session_writes_for_exit()
+                .await;
+        }
+        self.ready.store(true, Ordering::SeqCst);
+        eprintln!("FEAT-164 normal app cleanup complete");
+        app.exit(if self.reopen_login.load(Ordering::SeqCst) {
+            87
+        } else {
+            0
+        });
+    }
+
+    pub(crate) fn request(&self, app: tauri::AppHandle) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
+        let chat_was_open = if let Some(chat) = app.try_state::<ChatRuntime>() {
+            chat.lifecycle.transition(Phase::Stopping);
+            true
+        } else {
+            false
+        };
         let task = tauri::async_runtime::spawn(async move {
+            let owner = app.state::<ExitOwner>();
+            if crate::native_auth::personal::requested() {
+                // Opening a workspace may still be binding its Host or registering
+                // ChatRuntime. The started flag stops later opens from entering.
+                let _opening = owner.personal_workspace.lock().await;
+                if !chat_was_open {
+                    let Some(chat) = app.try_state::<ChatRuntime>() else {
+                        owner.finish_exit(&app).await;
+                        return;
+                    };
+                    chat.lifecycle.transition(Phase::Stopping);
+                }
+            }
             let mut reported = false;
             loop {
                 let stopped = tokio::time::timeout(
@@ -224,13 +257,35 @@ impl ExitOwner {
             app.state::<ChatRuntime>()
                 .lifecycle
                 .transition(Phase::Stopped);
-            app.state::<ExitOwner>().ready.store(true, Ordering::SeqCst);
-            eprintln!("FEAT-164 normal app cleanup complete");
-            let reopen = app.state::<ExitOwner>().reopen_login.load(Ordering::SeqCst);
-            app.exit(if reopen { 87 } else { 0 });
+            owner.finish_exit(&app).await;
         });
         if let Ok(mut owner) = self.task.lock() {
             *owner = Some(task);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn normal_exit_drains_workspace_open_and_rejects_late_opens() {
+        let owner = ExitOwner::default();
+        let opening = owner.personal_workspace_guard().await.unwrap();
+        owner.started.store(true, Ordering::SeqCst);
+        let drain = owner.personal_workspace.lock();
+        tokio::pin!(drain);
+        tokio::select! {
+            biased;
+            _ = &mut drain => panic!("quit skipped an ongoing workspace open"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(opening);
+        drop(drain.await);
+        assert!(matches!(
+            owner.personal_workspace_guard().await,
+            Err(crate::native_auth::NativeAuthError::LoginCancelled)
+        ));
     }
 }

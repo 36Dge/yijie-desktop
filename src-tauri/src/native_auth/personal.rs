@@ -1,4 +1,4 @@
-//! Interactive authentication boundary for the separately packaged account client.
+//! Authentication boundary for the separately packaged account client.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +10,12 @@ use uuid::Uuid;
 mod usage;
 pub(crate) use usage::UsageQuery;
 
-static FRESH: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Serialize)]
+pub(crate) struct VerifiedSession {
+    nickname: Option<String>,
+}
+
+static VERIFIED_SESSION: std::sync::Mutex<Option<VerifiedSession>> = std::sync::Mutex::new(None);
 static GENERATION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 static TRANSITION: Mutex<()> = Mutex::const_new(());
 static ACTIVE: Mutex<Option<Workspace>> = Mutex::const_new(None);
@@ -28,7 +33,7 @@ pub(super) fn schedule_grant(
         .lock()
         .map_err(|_| NativeAuthError::InvalidTenant)?;
     let (epoch, workspace, projection) = slot.as_ref().ok_or(NativeAuthError::SignedOut)?;
-    if !fresh()
+    if !verified()
         || *epoch != *GENERATION.borrow()
         || projection.tenant_id != workspace.tenant_id
         || projection.expires_at <= now
@@ -47,7 +52,7 @@ fn remember_schedule(
     let mut slot = SCHEDULE
         .lock()
         .map_err(|_| NativeAuthError::InvalidTenant)?;
-    if !fresh() || *GENERATION.borrow() != epoch || projection.tenant_id != ws.tenant_id {
+    if !verified() || *GENERATION.borrow() != epoch || projection.tenant_id != ws.tenant_id {
         return Err(NativeAuthError::SignedOut);
     }
     if slot.as_ref().is_some_and(|(old, owner, p)| {
@@ -176,8 +181,27 @@ pub(crate) fn admission_error(value: &serde_json::Value) -> NativeAuthError {
     }
 }
 
-pub(super) fn fresh() -> bool {
-    FRESH.load(Ordering::Acquire)
+pub(super) fn verified() -> bool {
+    VERIFIED_SESSION
+        .lock()
+        .is_ok_and(|session| session.is_some())
+}
+
+fn set_verified_session(session: Option<VerifiedSession>) -> Result<(), NativeAuthError> {
+    *VERIFIED_SESSION
+        .lock()
+        .map_err(|_| NativeAuthError::AuthenticationFailed)? = session;
+    Ok(())
+}
+
+pub(crate) fn daily_session() -> bool {
+    std::env::var("YIJIE_PERSONAL_DAILY_SESSION").as_deref() == Ok("true")
+}
+
+fn logout_pending(marker: &std::path::Path) -> Result<bool, NativeAuthError> {
+    marker
+        .try_exists()
+        .map_err(|_| NativeAuthError::SecureStorageUnavailable)
 }
 pub(crate) fn requested() -> bool {
     std::env::var("YIJIE_LOGIN_PROFILE").as_deref() == Ok("phone_sms")
@@ -234,6 +258,45 @@ pub(crate) fn with_login_link(
     copy(url)
 }
 
+impl AuthService {
+    pub(super) async fn restore_at_startup(
+        &self,
+        daily: bool,
+        logout_marker: &std::path::Path,
+    ) -> Result<Option<VerifiedSession>, NativeAuthError> {
+        let _transition = TRANSITION.lock().await;
+        if !daily || logout_pending(logout_marker)? {
+            return Ok(None);
+        }
+        let _refresh = self.session_write().await?;
+        if *self.storage_blocked.lock().await {
+            return Ok(None);
+        }
+        if let Some(session) = VERIFIED_SESSION
+            .lock()
+            .map_err(|_| NativeAuthError::AuthenticationFailed)?
+            .clone()
+        {
+            return Ok(Some(session));
+        }
+        // Only cold start can resume. A browser attempt, cancel or explicit logout
+        // owns the new generation, including when its callback is still pending.
+        if *GENERATION.borrow() != 0 {
+            return Ok(None);
+        }
+        match self.refresh_stored_session(true).await {
+            Ok((_, nickname)) => {
+                let session = VerifiedSession { nickname };
+                advance();
+                set_verified_session(Some(session.clone()))?;
+                Ok(Some(session))
+            }
+            Err(NativeAuthError::SignedOut | NativeAuthError::SessionExpired) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 impl NativeAuthRuntime {
     fn personal_service(&self) -> Result<&Arc<AuthService>, NativeAuthError> {
         let service = self.service_native()?;
@@ -242,6 +305,16 @@ impl NativeAuthRuntime {
         }
         Ok(service)
     }
+
+    pub(crate) async fn restore_personal_session(
+        &self,
+        logout_marker: &std::path::Path,
+    ) -> Result<Option<VerifiedSession>, NativeAuthError> {
+        self.personal_service()?
+            .restore_at_startup(daily_session(), logout_marker)
+            .await
+    }
+
     pub(crate) async fn personal_login(
         &self,
         logout_marker: &std::path::Path,
@@ -253,14 +326,18 @@ impl NativeAuthRuntime {
             if ACTIVE.lock().await.is_some() {
                 return Err(NativeAuthError::LoginInProgress);
             }
-            FRESH.store(false, Ordering::Release);
-            let cancellation = advance();
-            if logout_marker.exists() {
+            if logout_pending(logout_marker)? {
+                // Only a fresh process resumes an unfinished logout. In this
+                // process the logout command still owns its marker and cleanup.
+                if *GENERATION.borrow() != 0 {
+                    return Err(NativeAuthError::LoginInProgress);
+                }
                 self.finish_personal_logout().await?;
                 std::fs::remove_file(logout_marker)
                     .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
             }
-            cancellation
+            set_verified_session(None)?;
+            advance()
         };
         let epoch = *cancellation.borrow();
         let wait_for_browser = async {
@@ -299,7 +376,9 @@ impl NativeAuthRuntime {
                 return Err(NativeAuthError::CallbackRejected);
             }
             service.install_issued_tokens(tokens).await?;
-            FRESH.store(true, Ordering::Release);
+            set_verified_session(Some(VerifiedSession {
+                nickname: nickname.clone(),
+            }))?;
             Ok(nickname)
         };
         let result = login.await;
@@ -309,11 +388,10 @@ impl NativeAuthRuntime {
     pub(crate) async fn personal_cancel(&self) -> Result<(), NativeAuthError> {
         self.personal_service()?;
         let _transition = TRANSITION.lock().await;
-        if ACTIVE.lock().await.is_some() {
+        if verified() || ACTIVE.lock().await.is_some() {
             return Err(NativeAuthError::LoginInProgress);
         }
         advance();
-        FRESH.store(false, Ordering::Release);
         Ok(())
     }
     pub(crate) async fn personal_workspace(
@@ -322,7 +400,7 @@ impl NativeAuthRuntime {
     ) -> Result<Workspace, NativeAuthError> {
         let service = self.personal_service()?;
         let epoch = *GENERATION.borrow();
-        if !fresh() {
+        if !verified() {
             return Err(NativeAuthError::SignedOut);
         }
         let token = service.access_token(None).await?;
@@ -356,7 +434,7 @@ impl NativeAuthRuntime {
             return Err(NativeAuthError::InvalidTenant);
         }
         let _transition = TRANSITION.lock().await;
-        if !fresh() || *GENERATION.borrow() != epoch {
+        if !verified() || *GENERATION.borrow() != epoch {
             return Err(NativeAuthError::SignedOut);
         }
         let mut active = ACTIVE.lock().await;
@@ -388,7 +466,7 @@ impl NativeAuthRuntime {
     }
     pub(crate) async fn personal_current(&self) -> Result<Workspace, NativeAuthError> {
         self.personal_service()?;
-        if !fresh() {
+        if !verified() {
             return Err(NativeAuthError::SignedOut);
         }
         ACTIVE
@@ -410,7 +488,7 @@ impl NativeAuthRuntime {
             .transport
             .personal_balance(ws.tenant_id, &token, send)
             .await?;
-        if *GENERATION.borrow() != epoch || !fresh() {
+        if *GENERATION.borrow() != epoch || !verified() {
             return Err(NativeAuthError::SignedOut);
         }
         Ok(result)
@@ -525,7 +603,7 @@ impl NativeAuthRuntime {
         let admission=service.transport.personal_admission(account.tenant_id,&token,INTENT.0,serde_json::json!({
             "conversation_ref":INTENT.1,"intent_revision":INTENT.2,"host_instance_id":instance
         })).await?;
-        if *GENERATION.borrow() != epoch || !fresh() {
+        if *GENERATION.borrow() != epoch || !verified() {
             return Err(NativeAuthError::SignedOut);
         }
         let mut cmd = tokio::process::Command::new(binary);
@@ -560,14 +638,14 @@ impl NativeAuthRuntime {
         {
             return Err(NativeAuthError::TransportFailed);
         }
-        if *GENERATION.borrow() != epoch || !fresh() {
+        if *GENERATION.borrow() != epoch || !verified() {
             return Err(NativeAuthError::SignedOut);
         }
         Ok(())
     }
     pub(crate) async fn finish_personal_logout(&self) -> Result<(), NativeAuthError> {
         let service = self.personal_service()?;
-        let _guard = service.refresh_lock.lock().await;
+        let _guard = service.session_write().await?;
         *service.storage_blocked.lock().await = true;
         *service.access.lock().await = None;
         if let Some(old) = service.load_bound_refresh().await? {
@@ -583,7 +661,7 @@ impl NativeAuthRuntime {
     pub(crate) async fn personal_lock(&self) -> Result<(), NativeAuthError> {
         self.personal_service()?;
         let _guard = TRANSITION.lock().await;
-        FRESH.store(false, Ordering::Release);
+        set_verified_session(None)?;
         advance();
         *ACTIVE.lock().await = None;
         Ok(())
