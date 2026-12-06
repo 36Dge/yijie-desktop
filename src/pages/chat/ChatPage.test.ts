@@ -2742,11 +2742,19 @@ describe("FEAT-126 ChatPage", () => {
     dragDropMock.handler?.({ payload: { type: "over", position: { x: 400, y: 300 } } });
     await flushPromises();
     expect(wrapper.find(".chat-composer__drop-overlay").exists()).toBe(true);
-    dragDropMock.handler?.({
-      payload: { type: "drop", paths: ["/private/inside.pdf"], position: { x: 400, y: 300 } },
-    });
+    dragDropMock.handler?.({ payload: { type: "leave" } });
     await flushPromises();
-    expect(importAttachmentPaths).toHaveBeenCalledWith(["/private/inside.pdf"]);
+    expect(wrapper.find(".chat-composer__drop-overlay").exists()).toBe(false);
+    expect(importAttachmentPaths).not.toHaveBeenCalled();
+
+    const paths = ["/private/photo.png", "/private/inside.pdf"];
+    const position = { x: 400, y: 300 };
+    dragDropMock.handler?.({ payload: { type: "enter", paths, position } });
+    await flushPromises();
+    expect(wrapper.find(".chat-composer__drop-overlay").exists()).toBe(true);
+    dragDropMock.handler?.({ payload: { type: "drop", paths, position } });
+    await flushPromises();
+    expect(importAttachmentPaths).toHaveBeenCalledExactlyOnceWith(paths);
     expect(wrapper.find(".chat-composer__drop-overlay").exists()).toBe(false);
   });
 

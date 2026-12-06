@@ -42,6 +42,7 @@ describe("iconRegistry", () => {
       "arrowRight",
       "arrowUpRight",
       "assistant",
+      "attachment",
       "about",
       "checkForUpdates",
       "creditBalance",

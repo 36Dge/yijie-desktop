@@ -207,6 +207,9 @@ const attachmentButtonDisabled = computed(() =>
   !props.canSend || !props.canAttach || submissionBusy.value || props.streaming ||
   props.attachmentImporting || props.attachments.length >= 10,
 );
+const dropHint = computed(() =>
+  props.dragActive && !attachmentButtonDisabled.value ? "松开以添加图片或文件" : "",
+);
 
 const failedAttachmentImport = computed(() => props.attachmentImportAttempt?.stage === "error_terminal" ? props.attachmentImportAttempt : null);
 
@@ -521,7 +524,7 @@ function handlePaste(event: ClipboardEvent): void {
       <slot v-if="!textOnly && mode === 'new'" name="home-decoration" />
       <div
         class="chat-composer__field"
-        :class="{ 'chat-composer__field--drag-active': dragActive && !attachmentButtonDisabled }"
+        :class="{ 'chat-composer__field--drag-active': dropHint }"
       >
         <label class="chat-composer__label" for="chat-task-input">输入你的任务需求</label>
         <ul
@@ -711,10 +714,10 @@ function handlePaste(event: ClipboardEvent): void {
             <YjIcon :name="showSendSpinner ? 'loading' : 'send'" size="md" :class="{ 'chat-composer__send-spinner': showSendSpinner }" />
           </button></YjTooltip>
           </div>
-        </div>
-        <div v-if="dragActive && !attachmentButtonDisabled" class="chat-composer__drop-overlay" aria-hidden="true">
-          <YjIcon name="plus" size="lg" />
-          <span>松开以添加图片或文件</span>
+          <div v-if="dropHint" class="chat-composer__drop-overlay" aria-hidden="true">
+            <span class="chat-composer__drop-icon"><YjIcon name="attachment" size="md" :stroke-width="1.5" /></span>
+            <span>{{ dropHint }}</span>
+          </div>
         </div>
       </div>
       <div v-if="!textOnly && mode === 'new'" class="chat-composer__settings" role="group" aria-label="工作空间与权限">
@@ -763,7 +766,7 @@ function handlePaste(event: ClipboardEvent): void {
       aria-live="polite"
       aria-atomic="true"
     >
-      {{ submissionAnnouncement }}
+      {{ submissionAnnouncement || dropHint }}
     </p>
     <p
       v-if="visibleValidationMessage"
@@ -937,7 +940,8 @@ function handlePaste(event: ClipboardEvent): void {
 }
 
 .chat-composer__field--drag-active {
-  border-color: var(--yj-color-text-primary);
+  border-style: dashed;
+  border-color: var(--yj-color-border-control);
 }
 
 .chat-composer__attachments {
@@ -1183,19 +1187,48 @@ function handlePaste(event: ClipboardEvent): void {
 }
 
 .chat-composer__drop-overlay {
+  /* Share the add button's grid cell so the controls still size the toolbar. */
   position: absolute;
   z-index: 4;
+  grid-area: 1 / 1 / 2 / 2;
   inset: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: var(--yj-space-2);
-  border-radius: inherit;
   color: var(--yj-color-text-primary);
-  background: color-mix(in srgb, var(--yj-color-bg-elevated) 92%, transparent);
+  background: var(--yj-color-bg-card);
   font-size: var(--yj-font-size-body);
-  font-weight: var(--yj-font-weight-semibold);
+  font-weight: var(--yj-font-weight-medium);
+  line-height: var(--yj-control-line-height);
   pointer-events: none;
+  user-select: none;
+}
+
+.chat-composer__drop-icon {
+  display: grid;
+  flex: none;
+  width: var(--yj-layout-chat-action-size);
+  height: var(--yj-layout-chat-action-size);
+  place-items: center;
+  border-radius: var(--yj-radius-lg);
+  color: var(--yj-color-on-brand);
+  background: var(--yj-color-brand-primary);
+}
+
+.chat-composer__drop-icon .yj-icon { color: inherit; }
+
+.chat-composer--compact .chat-composer__drop-overlay { grid-column: 1 / -1; }
+@container chat-composer (max-width: 400px) {
+  .chat-composer__drop-overlay { grid-column: 1 / -1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-composer__drop-overlay > * {
+    animation: chat-drop-hint-in var(--yj-motion-fast) var(--yj-ease-standard);
+  }
+}
+@keyframes chat-drop-hint-in {
+  from { opacity: 0; transform: translateY(var(--yj-space-1)); }
 }
 
 .chat-composer__validation {
