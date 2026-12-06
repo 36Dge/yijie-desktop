@@ -14,6 +14,7 @@ import YjIcon from "../yijie/YjIcon.vue";
 import ChatActivityGroup from "./ChatActivityGroup.vue";
 import ChatActivityRow from "./ChatActivityRow.vue";
 import ChatTurnOutput from "./ChatTurnOutput.vue";
+import ChatMediaGenerationPlaceholder from "./ChatMediaGenerationPlaceholder.vue";
 import ChatTurnPlan from "./ChatTurnPlan.vue";
 import ChatTraceNotices from "./ChatTraceNotices.vue";
 import ChatThinkingIndicator from "./ChatThinkingIndicator.vue";
@@ -330,6 +331,7 @@ function noticeMessage(notice: ConversationTimelineNoticeViewModel): string {
         </li>
       </template>
     </ol>
+    <ChatMediaGenerationPlaceholder v-for="[id, wait] in turn.mediaGeneration" :key="id" v-bind="wait" />
     <p v-if="currentStatus && !preloading" class="chat-turn-group__progress" role="status" aria-live="polite"><ChatThinkingIndicator :label="currentStatus" :active="nativeLiveProgress" /></p>
     <p v-else-if="turn.progress && turn.source === 'local_submission' && !['failed', 'cancelled'].includes(turn.submissionStatus ?? '')" class="chat-turn-group__progress" role="status">{{ progressLabel(turn.progress) }}</p>
     <p v-if="turnStateMessage(turn)" class="chat-turn-group__turn-state" role="note">

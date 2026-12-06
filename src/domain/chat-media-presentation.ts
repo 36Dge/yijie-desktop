@@ -1,4 +1,5 @@
 import type { ArtifactProjection } from "./chat-artifact";
+import { liveMediaGeneration } from "./chat-media-generation";
 import type { ConversationTimelineArtifactReferenceContentBlock, ConversationTimelineItemViewModel, ConversationTimelineViewModel } from "./conversation-timeline";
 
 const MEDIA_EXTENSION = /\.(?:png|jpe?g|webp|gif|svg|avif|mp4|webm|mov|mkv)$/i;
@@ -94,6 +95,11 @@ export function presentMediaTimeline(timeline: ConversationTimelineViewModel | n
   const turns = timeline.turns.map(turn => {
     const media = turn.items.flatMap(item => item.contentBlocks.flatMap(block => block.type === "artifact_reference"
       ? resolve(item, block).filter(artifact => artifact.kind === "image" || artifact.kind === "video") : []));
+    const mediaGeneration = liveMediaGeneration(turn, media);
+    if (mediaGeneration) {
+      turn = Object.freeze({ ...turn, mediaGeneration });
+      changed = true;
+    }
     if (!media.length) return turn;
     const request = turn.items.filter(item => item.presentation === "user_message").flatMap(item => item.contentBlocks
       .flatMap(block => block.type === "text" ? [block.text] : [])).join("\n");

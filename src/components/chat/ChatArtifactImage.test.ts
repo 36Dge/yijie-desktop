@@ -181,7 +181,7 @@ describe("ChatArtifactImage", () => {
     const view = mount(ChatArtifactImage, { props: { artifact: artifact({ status, displayName: null }), contextId: CONTEXT_A, client } });
     await flushPromises();
     expect(view.get('[data-testid="artifact-image-loading"]').text()).toBe(label);
-    expect(view.find(".image-generation").exists()).toBe(status !== "transferring");
+    expect(view.find(".media-generation").exists()).toBe(status !== "transferring");
     expect(view.find('[role="progressbar"]').exists()).toBe(false);
     expect(view.find("figcaption").exists()).toBe(false);
     expect(view.find("button").exists()).toBe(false);
@@ -192,7 +192,7 @@ describe("ChatArtifactImage", () => {
   it("updates reported progress in place and drops it during transfer and preview decoding", async () => {
     const client = nativeClient();
     const view = mount(ChatArtifactImage, { props: { artifact: artifact({ status: "announced" }), contextId: CONTEXT_A, client } });
-    const placeholder = view.get(".image-generation").element;
+    const placeholder = view.get(".media-generation").element;
     for (const [percent, caption] of [[0, "0%"], [21.5, "21.5%"], [99.99, "99.9%"], [100, "100%"]] as const) {
       const finalizing = percent >= 99;
       await view.setProps({ artifact: artifact({
@@ -200,14 +200,14 @@ describe("ChatArtifactImage", () => {
         progressStage: finalizing ? "finalizing" : "generating",
         progressPercent: percent,
       }) });
-      expect(view.get(".image-generation").element).toBe(placeholder);
+      expect(view.get(".media-generation").element).toBe(placeholder);
       expect(view.get('[role="status"]').text()).toBe(finalizing ? "收尾中" : "生成中");
       const progress = view.get('[role="progressbar"]');
       expect(progress.text()).toBe(caption);
       expect(progress.attributes("aria-valuenow")).toBe(String(percent));
     }
     await view.setProps({ artifact: artifact({ status: "transferring", progressPercent: 100 }) });
-    expect(view.find(".image-generation").exists()).toBe(false);
+    expect(view.find(".media-generation").exists()).toBe(false);
     expect(view.find('[role="progressbar"]').exists()).toBe(false);
     expect(view.get('[role="status"]').text()).toBe("加载中…");
     expect(client.openImagePreview).not.toHaveBeenCalled();
@@ -226,7 +226,7 @@ describe("ChatArtifactImage", () => {
       artifact: artifact({ status: "generating", progressPercent: 22 }), contextId: CONTEXT_A, client,
     } });
     await view.setProps({ artifact: artifact({ status }) });
-    expect(view.find(".image-generation").exists()).toBe(false);
+    expect(view.find(".media-generation").exists()).toBe(false);
     expect(view.find('[role="progressbar"]').exists()).toBe(false);
     expect(view.get("figure").attributes("aria-busy")).toBe("false");
     expect(view.get(".artifact-image__error").text()).not.toBe("");

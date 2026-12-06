@@ -1,4 +1,5 @@
 import type { SelectedSkillRef } from "./market-selection-v2.generated";
+import type { MediaGenerationWait } from "./chat-media-generation";
 import { traceDiagnosticBlocksLive } from "./conversation-trace-liveness";
 import { isToolActivity } from "./conversation-tool-visibility";
 import { isToolOutcomeNotice } from "./conversation-diagnostics";
@@ -192,6 +193,7 @@ export type ConversationTimelineItemViewModel = Readonly<{
 }>;
 
 export type ConversationTimelineTurnViewModel = Readonly<{
+  mediaGeneration?: ReadonlyMap<string, MediaGenerationWait>;
   nativeThreadId?: string;
   nativeTurnId?: string;
   traceSequence?: string;

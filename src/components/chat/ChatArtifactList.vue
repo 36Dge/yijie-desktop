@@ -7,10 +7,12 @@ import type { ChatArtifactNativeClient } from "../../api/chat-artifact-native-cl
 import type { ChatArtifactReportNativeClient } from "../../api/chat-artifact-report-native-client";
 import type { ChatArtifactVideoNativeClient } from "../../api/chat-artifact-video-native-client";
 import type { ArtifactProjection } from "../../domain/chat-artifact";
+import { artifactGenerationWait } from "../../domain/chat-media-generation";
 import ChatArtifactShell from "./ChatArtifactShell.vue";
 
 const props = defineProps<{
   artifacts: readonly ArtifactProjection[];
+  generationUnconfirmed?: boolean;
   contextId: string;
   userRequest?: string;
   openFile?: (artifact: ArtifactProjection) => void;
@@ -29,8 +31,11 @@ function hasDocumentCard(artifact: ArtifactProjection) {
   <section v-if="artifacts.length > 0" class="artifact-list" aria-label="生成内容">
     <ol class="artifact-list__items">
       <li v-for="artifact in artifacts" :key="artifact.artifactId">
+        <p v-if="generationUnconfirmed && artifactGenerationWait(artifact)" class="artifact-list__notice" role="status">
+          {{ artifact.kind === "video" ? "视频" : "图片" }}{{ artifact.status === "transferring" ? "交付状态待确认" : "生成进度待确认" }}
+        </p>
         <ChatArtifactFile
-          v-if="hasDocumentCard(artifact) && artifact.kind === 'file'"
+          v-else-if="hasDocumentCard(artifact) && artifact.kind === 'file'"
           card
           :artifact="artifact"
           :context-id="contextId"
@@ -62,6 +67,11 @@ function hasDocumentCard(artifact: ArtifactProjection) {
 </template>
 
 <style scoped>
+.artifact-list__notice {
+  margin: 0;
+  color: var(--yj-color-text-secondary);
+  font-size: var(--yj-font-size-body);
+}
 .artifact-list__items {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { isSidebarFile } from "../../domain/conversation-file-preview";
 import { chatFilePresentation } from "../../domain/chat-file-presentation";
 import { artifactImageStatus } from "../../domain/chat-artifact-image";
+import { artifactGenerationWait } from "../../domain/chat-media-generation";
 import { NProgress, NTag } from "naive-ui";
 import type { ChatArtifactFileNativeClient } from "../../api/chat-artifact-file-native-client";
 import type { ChatArtifactNativeClient } from "../../api/chat-artifact-native-client";
@@ -14,6 +15,7 @@ import ChatArtifactImage from "./ChatArtifactImage.vue";
 import ChatArtifactFile from "./ChatArtifactFile.vue";
 import ChatArtifactReport from "./ChatArtifactReport.vue";
 import ChatArtifactVideo from "./ChatArtifactVideo.vue";
+import ChatMediaGenerationPlaceholder from "./ChatMediaGenerationPlaceholder.vue";
 import YjIcon from "../yijie/YjIcon.vue";
 
 const props = defineProps<{
@@ -29,7 +31,7 @@ const props = defineProps<{
 
 const kindPresentation = computed(() => props.artifact.mediaType && props.artifact.kind !== "report" ? chatFilePresentation(props.artifact.mediaType) : ({
   image: { label: "图片", icon: "image" as const },
-  video: { label: "视频", icon: "file" as const },
+  video: { label: "视频", icon: "video" as const },
   file: { label: "文件", icon: "file" as const },
   report: { label: "报告", icon: "file" as const },
 })[props.artifact.kind]);
@@ -83,6 +85,7 @@ const sizeLabel = computed(() => {
 const sidebarFile = computed(() => Boolean(props.openFile) && props.artifact.kind === "file" && isSidebarFile(props.artifact.mediaType ?? "", displayName.value));
 const titleId = computed(() => `artifact-${props.artifact.artifactId}-title`);
 const progressLabel = computed(() => `${displayName.value}处理进度`);
+const videoWait = computed(() => props.artifact.kind === "video" ? artifactGenerationWait(props.artifact) : null);
 </script>
 
 <template>
@@ -93,6 +96,7 @@ const progressLabel = computed(() => `${displayName.value}处理进度`);
     :context-id="contextId"
     :client="nativeClient"
   />
+  <ChatMediaGenerationPlaceholder v-else-if="videoWait" v-bind="videoWait" aria-busy="true" data-testid="artifact-video-loading" />
   <ChatArtifactVideo
     v-else-if="artifact.kind === 'video' && artifact.status === 'ready'"
     :artifact="artifact"

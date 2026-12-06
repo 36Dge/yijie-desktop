@@ -80,6 +80,8 @@ describe("ChatArtifactShell", () => {
     expect(wrapper.text()).not.toContain("生成的视频.mp4");
     expect(wrapper.find(".artifact-shell__name").exists()).toBe(false);
     expect(wrapper.attributes("aria-busy")).toBe("true");
+    expect(wrapper.get(".media-generation [role=status]").text()).toBe("生成中");
+    expect(wrapper.find("[role=progressbar], button, video").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -122,12 +124,12 @@ describe("ChatArtifactShell", () => {
   it("renders safe metadata, all generic states, four kinds, and synthetic provenance", () => {
     const items = [
       artifact(0, { kind: "file", status: "announced", displayName: "demo.txt" }),
-      artifact(1, { kind: "video", status: "generating", progressStage: "generating" }),
+      artifact(1, { kind: "file", status: "generating", progressStage: "generating" }),
       artifact(2, { kind: "file", status: "processing", progressStage: "processing", progressPercent: 42 }),
       artifact(3, { kind: "report", status: "transferring", mediaType: "application/vnd.yijie.report+json;version=1", sizeBytes: 32 }),
       artifact(4, { kind: "file", status: "ready", mediaType: "text/plain", sizeBytes: 32, localCommittedAt: 1_000, expiresAt: 605_801_000 }),
       artifact(5, { kind: "file", status: "failed", errorCode: "artifact_failed", retryable: false }),
-      artifact(6, { kind: "file", status: "cancelled", errorCode: "turn_interrupted", retryable: false }),
+      artifact(6, { kind: "video", status: "cancelled", errorCode: "turn_interrupted", retryable: false }),
       artifact(7, { kind: "file", status: "expired", mediaType: "image/png", sizeBytes: 32, localCommittedAt: 1_000, expiresAt: 605_801_000 }),
     ];
     const wrapper = mount(ChatArtifactList, {

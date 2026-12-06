@@ -1,11 +1,10 @@
 import type { ArtifactProjection } from "./chat-artifact";
+import { artifactGenerationWait } from "./chat-media-generation";
 
 export function artifactImageStatus(artifact: ArtifactProjection): string {
+  const wait = artifactGenerationWait(artifact);
+  if (wait) return wait.label;
   switch (artifact.status) {
-    case "announced":
-    case "generating": return "生成中";
-    case "processing": return artifact.progressStage === "finalizing" ? "收尾中" : "处理中";
-    case "transferring": return "加载中…";
     case "cancelled": return "图片生成已取消";
     case "expired": return "图片已过期，无法预览或下载。";
     case "failed":

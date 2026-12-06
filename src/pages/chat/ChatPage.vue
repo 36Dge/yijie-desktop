@@ -1742,6 +1742,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
                 <ChatArtifactList
                   v-if="chatStore.context && artifacts.length > 0"
                   :artifacts="artifacts"
+                  :generation-unconfirmed="!item.busy"
                   :user-request="mediaPresentation.requests[item.turnId]"
                   :context-id="chatStore.context.contextId"
                   :native-client="chatArtifactNativeClient"

@@ -4,6 +4,7 @@ import { chatArtifactNativeClient, ChatArtifactNativeClientError, type ChatArtif
 import type { ArtifactNativeErrorCode } from "../domain/chat-artifact-native";
 import type { ArtifactProjection } from "../domain/chat-artifact";
 import { artifactImageStatus } from "../domain/chat-artifact-image";
+import { artifactGenerationWait, type MediaGenerationWait } from "../domain/chat-media-generation";
 import { mediaDisplayName } from "../domain/chat-media-presentation";
 
 type Failure = Readonly<{ message: string; retryable: boolean }>;
@@ -46,7 +47,6 @@ export function useChatArtifactImage(
   const cache = useArtifactMediaCache();
   const entry = shallowRef<ArtifactMediaEntry | null>(null);
   const eligible = computed(() => props.artifact.kind === "image" && props.artifact.status === "ready" && cache.canRead(props.contextId));
-  const generating = computed(() => ["announced", "generating", "processing"].includes(props.artifact.status));
   const title = computed(() => mediaDisplayName(props.artifact, props.userRequest));
   const status = computed(() => artifactImageStatus(props.artifact));
   const alt = computed(() => props.artifact.provenance === "synthetic" ? `本地合成演示图片：${title.value}` : title.value);
@@ -55,6 +55,8 @@ export function useChatArtifactImage(
   const decoded = computed(() => { void phase.value; return Boolean(source.value && entry.value && entry.value.decodedBytes > 0); });
   const inlinePhase = computed(() => decoded.value ? "ready" : phase.value);
   const inlineBusy = computed(() => !decoded.value && phase.value === "loading");
+  const wait = computed<MediaGenerationWait | null>(() => artifactGenerationWait(props.artifact) ??
+    (inlineBusy.value ? { kind: "image", label: "加载中…", percent: null, loading: true } : null));
   const failure = computed(() => entry.value?.error.value ? previewFailure(errorCode(entry.value.error.value)) : null);
   const inlineError = computed(() => decoded.value ? null : failure.value);
   const lightboxOpen = ref(false);
@@ -119,7 +121,7 @@ export function useChatArtifactImage(
     void cache.prepare(current);
   }, { immediate: true });
   onBeforeUnmount(() => { disposed = true; unbind(); });
-  return { eligible, generating, title, status, alt, source, inlinePhase, inlineError, inlineBusy,
+  return { eligible, wait, title, status, alt, source, inlinePhase, inlineError, inlineBusy,
     lightboxOpen, lightboxPhase, lightboxError, lightboxBusy, openLightbox, closeLightbox,
     openPreview, action, performAction };
 }
