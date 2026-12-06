@@ -520,6 +520,12 @@ def run_locked(opts):
             if code!=87:
                 if code:raise infra.LocalError("账号客户端异常退出。")
                 break
+    if client_env.get("YIJIE_PERSONAL_DAILY_SESSION") == "true":
+        # A browser tab can outlive the session. A bare signed executable has
+        # no operator connection, so cold returns must enter the normal launcher.
+        if subprocess.run([sys.executable, "-B", ROOT/"scripts/install-development-entry.py",
+                           "--register-browser-return"]).returncode:
+            print("易界 AI 已退出，浏览器返回链接的冷启动入口暂未登记。", file=sys.stderr)
     if opts.qualify:
         # Both child services have completed their normal shutdown here.
         infra.plain(receipt_dir/"normal-exit.json",json.dumps({"run":run_id,"normal_exit":True,"exit_code":code})+"\n")

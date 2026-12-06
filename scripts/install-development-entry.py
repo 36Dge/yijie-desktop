@@ -45,6 +45,8 @@ def install(prepare=False):
                                    str(Path.home() / ".cargo/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
     info = {"CFBundleIdentifier": IDENTIFIER, "CFBundleExecutable": "YijieDevelopmentEntry",
             "CFBundleName": PRODUCT_NAME, "CFBundleDisplayName": PRODUCT_NAME, "CFBundlePackageType": "APPL",
+            "CFBundleURLTypes": [{"CFBundleURLName": IDENTIFIER + ".browser-return", "CFBundleTypeRole": "Viewer",
+                                  "CFBundleURLSchemes": ["yijie", "yijie-account"]}],
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "CFBundleIconFile": "icon.icns",
             "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0", "LSMultipleInstancesProhibited": True,
             "NSSupportsAutomaticTermination": False, "NSSupportsSuddenTermination": False,
@@ -76,8 +78,7 @@ def install(prepare=False):
         receipt.write_text(json.dumps({"project": str(ROOT), "identifier": IDENTIFIER, "source_sha256": digest,
                                        "binary_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}, indent=2) + "\n")
     if prepare:
-        print("启动入口已构建。")
-        return
+        return app
     directories = [Path.home() / "Applications", Path.home() / "Desktop"]
     links = [directory / APP_BUNDLE_NAME for directory in directories]
     for link in links:
@@ -103,5 +104,16 @@ def install(prepare=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare", action="store_true")
-    install(parser.parse_args().prepare)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true")
+    mode.add_argument("--register-browser-return", action="store_true",
+                      help="Register the normal launcher for browser returns after the account client exits")
+    args = parser.parse_args()
+    if args.register_browser_return:
+        app = install(prepare=True)
+        subprocess.run(["/usr/bin/swift", ROOT / "scripts/register-account-return.swift", ROOT, app], check=True)
+    elif args.prepare:
+        install(prepare=True)
+        print("启动入口已构建。")
+    else:
+        install()

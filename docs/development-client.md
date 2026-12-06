@@ -14,7 +14,15 @@
 
 两个图标指向项目生成的小型启动器，启动提示由本次账号启动流程显示。改动 Swift 启动器本身或移动项目目录后，使用 `pnpm client:install-entry` 更新图标入口。[图标安装脚本](../scripts/install-development-entry.py) · [命令与启动路由](../scripts/development-client.py)
 
-客户端的正式名称是「易界 AI」。安装器会在桌面和个人「应用程序」中建立 `易界 AI.app`，并迁移能通过项目构建记录核对的旧快捷方式。直接使用旧文件路径的脚本需改用新路径，这项本地启动接口变更为 `contract-impact = breaking`。账号客户端沿用原有的应用标识、签名身份和钥匙串访问组。若 macOS 仍把登录返回链接关联到本项目的旧构建，启动器会登记当前签名包，并注销已退出的旧构建在启动服务中的登记，历史包留存于原目录。
+客户端的正式名称是「易界 AI」。安装器会在桌面和个人「应用程序」中建立 `易界 AI.app`，并迁移能通过项目构建记录核对的旧快捷方式。直接使用旧文件路径的脚本需改用新路径，这项本地启动接口变更为 `contract-impact = breaking`。账号客户端沿用原有的应用标识、签名身份和钥匙串访问组。
+
+### 从浏览器返回
+
+连接器授权结果页的“返回易界 AI”打开 `yijie://connectors/return`。账号登录页使用 `yijie-account://login/return`。旧日常开发包也声明了 `yijie`，因此即使登录链接正确，连接器链接也可能指向旧包。启动时会分别核对 macOS 为这两条链接选中的应用。如果旧开发包占用了链接，只注销本项目已退出的对应构建在 Launch Services 中的登记。浏览器确认打开后，账号客户端恢复主窗口和键盘焦点。连接器页面从原操作回执读取进度。
+
+日常账号客户端正常退出后，启动脚本为这两条链接登记本项目的启动器。从仍然打开的浏览器结果页点击返回，会经日常启动流程打开账号窗口。返回链接只携带固定路径。此项本地启动行为修复归为 `contract-impact = semantic`。[返回链接登记](../scripts/register-account-return.swift) · [启动器](../scripts/development-entry.swift)
+
+在 macOS 上，`swift scripts/tests/account-browser-return.swift --running` 会从默认浏览器切回现有主窗口，并核对进程和键盘焦点。客户端已正常退出时，`--closed` 验证从同一链接启动账号窗口。[窗口回归检查](../scripts/tests/account-browser-return.swift)
 
 ## 运行中的账号窗口怎样更新
 

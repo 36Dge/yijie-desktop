@@ -31,9 +31,35 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
     var stopping = false
     var stopRequested = false
     var requestedPID: pid_t?
+    var pendingBrowserReturn: URL?
     var deferredTermination = false
     var quitDeadline: Date?
     var done = false
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let link = urls.first(where: {
+            $0.absoluteString == "yijie://connectors/return" || $0.absoluteString == "yijie-account://login/return"
+        }) else { return }
+        // On a cold open AppKit may deliver the URL before didFinishLaunching.
+        pendingBrowserReturn = link
+        if let app = native { deliverBrowserReturn(to: app) }
+    }
+
+    private func deliverBrowserReturn(to app: NSRunningApplication) {
+        guard window != nil, !stopRequested, app.isFinishedLaunching, let link = pendingBrowserReturn,
+              let bundle = app.bundleURL else { return }
+        pendingBrowserReturn = nil
+        let options = NSWorkspace.OpenConfiguration()
+        options.allowsRunningApplicationSubstitution = false
+        options.addsToRecentItems = false
+        // Address the running signed bundle directly. Opening just the scheme
+        // could send it back to this launcher. Native restores the main window.
+        NSWorkspace.shared.open([link], withApplicationAt: bundle, configuration: options) { _, error in
+            if error != nil {
+                DispatchQueue.main.async { self.status("未能切回\(self.productName)，请从程序坞打开。") }
+            }
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ProcessInfo.processInfo.disableSuddenTermination()
@@ -164,6 +190,7 @@ final class DevelopmentEntry: NSObject, NSApplicationDelegate, NSWindowDelegate 
                 NSApp.setActivationPolicy(.accessory)
                 app.activate(options: [.activateAllWindows])
             }
+            deliverBrowserReturn(to: app)
             if stopRequested && requestedPID != app.processIdentifier {
                 requestedPID = app.processIdentifier
                 if !app.terminate() { fail("\(productName) 暂时不能退出，请在客户端中正常退出。") }
