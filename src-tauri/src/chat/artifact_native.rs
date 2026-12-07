@@ -3,6 +3,7 @@ use super::artifact::{
 };
 use super::authorization::{AuthorizationFailure, ChatAction};
 use super::{ChatError, ChatRuntime, ConversationApplication};
+use crate::workspace_state::WorkspaceState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -700,7 +701,7 @@ fn require_main(webview: &WebviewWindow, request_id: Uuid) -> Result<(), Artifac
 pub async fn chat_open_artifact_image_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     artifact_runtime: State<'_, ArtifactNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<OpenPreviewResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -738,7 +739,7 @@ pub async fn chat_open_artifact_image_preview_v1(
 pub async fn chat_release_artifact_image_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     artifact_runtime: State<'_, ArtifactNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<ReleasePreviewResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -776,7 +777,7 @@ pub async fn chat_release_artifact_image_preview_v1(
 pub async fn chat_copy_artifact_image_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     artifact_runtime: State<'_, ArtifactNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<CopyImageResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -860,7 +861,7 @@ fn copy_image_to_pasteboard(_bytes: &[u8]) -> Result<(), ArtifactNativeCode> {
 pub async fn chat_save_artifact_image_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     artifact_runtime: State<'_, ArtifactNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<SaveImageResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -1376,8 +1377,12 @@ pub fn handle_preview_protocol(
             turn_id: binding.identity.turn_id,
             artifact_id: binding.identity.artifact_id,
         };
+        let Some(chat) = WorkspaceState::<ChatRuntime>::get(&app) else {
+            responder.respond(protocol_not_found());
+            return;
+        };
         let content = authorized_image(
-            app.state::<ChatRuntime>().inner(),
+            &chat,
             binding.context_id,
             locator,
             now,

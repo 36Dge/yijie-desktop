@@ -3,6 +3,7 @@ use super::catalog::{
 };
 use super::defaults::{StarterProgress, STARTER_SKILLS};
 use super::SkillRoots;
+use crate::workspace_state::WorkspaceState;
 use crate::chat::{
     ChatError, ChatRuntime, HostBridge, HostBridgeError, HostBridgeErrorKind, HostErrorCode,
     HostManagedSkill, HostSkillSnapshot,
@@ -10,7 +11,6 @@ use crate::chat::{
 use semver::Version;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use tauri::State;
 use uuid::Uuid;
 
 const IPC_SCHEMA_VERSION: u8 = 1;
@@ -569,8 +569,8 @@ fn contract_mismatch() -> SkillCommandError {
 
 #[tauri::command]
 pub async fn skills_list_v1(
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SkillSnapshotDto, SkillCommandError> {
     runtime.list(&chat).await
 }
@@ -578,8 +578,8 @@ pub async fn skills_list_v1(
 #[tauri::command]
 pub async fn skills_scan_v1(
     reason: String,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SkillSnapshotDto, SkillCommandError> {
     runtime.scan(&chat, &reason).await
 }
@@ -587,8 +587,8 @@ pub async fn skills_scan_v1(
 #[tauri::command]
 pub async fn skills_install_v1(
     skill_id: String,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SkillSnapshotDto, SkillCommandError> {
     runtime.install(&chat, &skill_id).await
 }
@@ -597,8 +597,8 @@ pub async fn skills_install_v1(
 pub async fn skills_set_enabled_v1(
     skill_id: String,
     enabled: bool,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SkillSnapshotDto, SkillCommandError> {
     runtime.set_enabled(&chat, &skill_id, enabled).await
 }
@@ -606,8 +606,8 @@ pub async fn skills_set_enabled_v1(
 #[tauri::command]
 pub async fn skills_uninstall_v1(
     skill_id: String,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SkillSnapshotDto, SkillCommandError> {
     runtime.uninstall(&chat, &skill_id).await
 }

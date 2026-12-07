@@ -3,6 +3,7 @@ use super::database::{
 };
 use super::error::{map_sqlite_error, ChatError};
 use super::{ChatAction, ChatRuntime};
+use crate::workspace_state::WorkspaceState;
 use crate::native_auth::{personal, NativeAuthError, NativeAuthRuntime};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -85,6 +86,12 @@ struct ForegroundRefusal {
 static FOREGROUND_REFUSALS: std::sync::Mutex<std::collections::VecDeque<ForegroundRefusal>> =
     std::sync::Mutex::new(std::collections::VecDeque::new());
 
+pub(crate) fn clear_foreground_refusals() {
+    if let Ok(mut refusals) = FOREGROUND_REFUSALS.lock() {
+        refusals.clear();
+    }
+}
+
 pub(super) fn remember_expert_refusal(
     workspace: personal::Workspace,
     request: Uuid,
@@ -107,7 +114,7 @@ pub(super) fn remember_expert_refusal(
 #[tauri::command]
 pub(crate) async fn personal_take_expert_refusal(
     auth: State<'_, NativeAuthRuntime>,
-    chat: State<'_, ChatRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
     context_id: Uuid,
     request_id: Uuid,
 ) -> Result<Option<serde_json::Value>, super::error::ChatCommandError> {
@@ -538,7 +545,7 @@ impl ChatRepository {
 #[tauri::command]
 pub(crate) async fn personal_schedule_refusals(
     auth: State<'_, NativeAuthRuntime>,
-    chat: State<'_, ChatRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
     context_id: Uuid,
     request_id: Option<Uuid>,
     plan_id: Option<Uuid>,
@@ -650,7 +657,7 @@ impl ChatRuntime {
 #[tauri::command]
 pub(crate) async fn personal_submit_turn(
     auth: State<'_, NativeAuthRuntime>,
-    chat: State<'_, ChatRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
     app: tauri::AppHandle,
     ipc: State<'_, super::ChatIpcRuntime>,
     context_id: Uuid,

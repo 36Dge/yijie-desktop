@@ -15,7 +15,7 @@
     },
     {
       "path": "scripts/generate-scheduled-ipc.mjs",
-      "sha256": "a3d2fe3103b378c4b1d5c92a8166b5c1e90982822c09356203046b8b5b3301b5"
+      "sha256": "1794ca1c82554bc3d6f994837acda3a30bb4cb2d72f7a90d5fb885c033465e1d"
     },
     {
       "path": "contracts/scheduled-plan.schema.json",
@@ -65,7 +65,7 @@
     },
     {
       "path": "src-tauri/src/chat/schedules/ipc_commands_generated.rs",
-      "sha256": "05079389aecff478aa0cff9e3ea7eb9fe8fba0e5fa4e9463089b781efc3c839e"
+      "sha256": "b4c222f5f86f0e37378f6a9210f1c3682f36cb7d521cfb41da40d62970a387af"
     },
     {
       "path": "src/api/generated/scheduled-task-ipc.gen.ts",

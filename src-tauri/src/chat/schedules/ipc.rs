@@ -69,6 +69,12 @@ pub(crate) struct ScheduleIpcRuntime {
     cursors: Arc<Mutex<HashMap<Uuid, Cursor>>>,
 }
 impl ScheduleIpcRuntime {
+    pub(crate) fn clear(&self) {
+        if let Ok(mut cursors) = self.cursors.lock() {
+            cursors.clear();
+        }
+    }
+
     fn boundary(&self, q: &Value, binding: &str, n: i64) -> Result<Option<Boundary>, Code> {
         let Some(token) = q.get("cursor") else {
             return Ok(None);

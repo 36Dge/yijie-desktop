@@ -1,8 +1,9 @@
 //! Authentication boundary for the separately packaged account client.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::LazyLock;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::{LazyLock, OnceLock};
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
@@ -18,9 +19,10 @@ pub(crate) struct VerifiedSession {
 static VERIFIED_SESSION: std::sync::Mutex<Option<VerifiedSession>> = std::sync::Mutex::new(None);
 static GENERATION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 static TRANSITION: Mutex<()> = Mutex::const_new(());
+static LOGOUT_PENDING: Mutex<bool> = Mutex::const_new(false);
 static ACTIVE: Mutex<Option<Workspace>> = Mutex::const_new(None);
 static LOGIN_LINK: std::sync::Mutex<Option<(u64, Url)>> = std::sync::Mutex::new(None);
-static HOST: std::sync::Mutex<Option<(Workspace, Uuid)>> = std::sync::Mutex::new(None);
+static HOST: OnceLock<std::sync::Mutex<HostOperator>> = OnceLock::new();
 // The database worker is synchronous. Hand it only an expiring projection
 // obtained by Native for the active phone login, never a renderer grant.
 static SCHEDULE: std::sync::Mutex<Option<(u64, Workspace, NativeChatProjection)>> =
@@ -66,7 +68,85 @@ fn remember_schedule(
 }
 
 pub(crate) fn host_instance() -> Option<Uuid> {
-    HOST.lock().ok()?.as_ref().map(|(_, id)| *id)
+    host_operator().ok()?.lock().ok()?.bound.map(|(_, id)| id)
+}
+
+struct HostOperator {
+    channel: Option<UnixStream>,
+    pending_reply: Option<Vec<u8>>,
+    bound: Option<(Workspace, Uuid)>,
+}
+
+impl HostOperator {
+    fn new(channel: UnixStream) -> Self {
+        Self {
+            channel: Some(channel),
+            pending_reply: None,
+            bound: None,
+        }
+    }
+
+    fn read_reply(&mut self, mut bytes: Vec<u8>) -> Result<Vec<u8>, NativeAuthError> {
+        let channel = self
+            .channel
+            .as_ref()
+            .ok_or(NativeAuthError::TransportFailed)?;
+        let mut input = BufReader::new(channel.take(40 - bytes.len() as u64));
+        match input.read_until(b'\n', &mut bytes) {
+            Ok(_) if bytes.pop() == Some(b'\n') => Ok(bytes),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                self.pending_reply = Some(bytes);
+                Err(NativeAuthError::TransportFailed)
+            }
+            _ => {
+                self.channel.take();
+                Err(NativeAuthError::TransportFailed)
+            }
+        }
+    }
+
+    fn bind(&mut self, workspace: Workspace) -> Result<Uuid, NativeAuthError> {
+        if let Some((owner, id)) = self.bound {
+            return if owner == workspace {
+                Ok(id)
+            } else {
+                Err(NativeAuthError::InvalidTenant)
+            };
+        }
+        // Finish and discard a late reply before sending another account's request.
+        if let Some(partial) = self.pending_reply.take() {
+            self.read_reply(partial)?;
+        }
+        let mut channel = self
+            .channel
+            .take()
+            .ok_or(NativeAuthError::TransportFailed)?;
+        channel
+            .set_read_timeout(Some(std::time::Duration::from_secs(12)))
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+        serde_json::to_writer(&mut channel, &workspace)
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+        channel
+            .write_all(b"\n")
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+        self.channel = Some(channel);
+        let reply = self.read_reply(Vec::new())?;
+        let id = Uuid::try_parse_ascii(&reply)
+            .ok()
+            .filter(|id| !id.is_nil())
+            .ok_or(NativeAuthError::InvalidConfiguration)?;
+        self.bound = Some((workspace, id));
+        Ok(id)
+    }
+
+    fn release(&mut self) {
+        self.bound = None;
+    }
 }
 
 fn operator_fd() -> Result<std::os::fd::RawFd, NativeAuthError> {
@@ -78,54 +158,37 @@ fn operator_fd() -> Result<std::os::fd::RawFd, NativeAuthError> {
 }
 
 pub(crate) fn protect_operator_fd() -> Result<(), NativeAuthError> {
+    use std::os::fd::FromRawFd;
     let fd = operator_fd()?;
     // Keep the inherited operator channel out of the browser and all children.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
         return Err(NativeAuthError::InvalidConfiguration);
     }
+    // This startup function takes ownership of the launcher's endpoint once.
+    HOST.get_or_init(|| {
+        std::sync::Mutex::new(HostOperator::new(unsafe { UnixStream::from_raw_fd(fd) }))
+    });
     Ok(())
 }
 
+fn host_operator() -> Result<&'static std::sync::Mutex<HostOperator>, NativeAuthError> {
+    HOST.get().ok_or(NativeAuthError::InvalidConfiguration)
+}
+
 pub(crate) fn bind_host(workspace: Workspace) -> Result<Uuid, NativeAuthError> {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::fd::FromRawFd;
-    use std::os::unix::net::UnixStream;
-    let mut bound = HOST
+    host_operator()?
         .lock()
-        .map_err(|_| NativeAuthError::InvalidConfiguration)?;
-    if let Some((owner, id)) = *bound {
-        return if owner == workspace {
-            Ok(id)
-        } else {
-            Err(NativeAuthError::InvalidTenant)
-        };
-    }
-    let fd = operator_fd()?;
-    // The launcher passes one socketpair endpoint, inherited only by this client.
-    // Take ownership once even if a failed handshake is retried in this process.
-    static CLAIMED: AtomicBool = AtomicBool::new(false);
-    if CLAIMED.swap(true, Ordering::AcqRel) {
-        return Err(NativeAuthError::InvalidConfiguration);
-    }
-    let mut socket = unsafe { UnixStream::from_raw_fd(fd) };
-    socket
-        .set_read_timeout(Some(std::time::Duration::from_secs(12)))
-        .map_err(|_| NativeAuthError::TransportFailed)?;
-    serde_json::to_writer(&mut socket, &workspace).map_err(|_| NativeAuthError::TransportFailed)?;
-    socket
-        .write_all(b"\n")
-        .map_err(|_| NativeAuthError::TransportFailed)?;
-    let mut reply = String::new();
-    BufReader::new(socket.take(40))
-        .read_line(&mut reply)
-        .map_err(|_| NativeAuthError::TransportFailed)?;
-    let id = Uuid::parse_str(reply.trim_end())
-        .ok()
-        .filter(|id| !id.is_nil())
-        .ok_or(NativeAuthError::InvalidConfiguration)?;
-    *bound = Some((workspace, id));
-    Ok(id)
+        .map_err(|_| NativeAuthError::InvalidConfiguration)?
+        .bind(workspace)
+}
+
+pub(crate) fn release_host() -> Result<(), NativeAuthError> {
+    host_operator()?
+        .lock()
+        .map_err(|_| NativeAuthError::InvalidConfiguration)?
+        .release();
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,7 +244,7 @@ pub(crate) fn admission_error(value: &serde_json::Value) -> NativeAuthError {
     }
 }
 
-pub(super) fn verified() -> bool {
+pub(crate) fn verified() -> bool {
     VERIFIED_SESSION
         .lock()
         .is_ok_and(|session| session.is_some())
@@ -322,6 +385,12 @@ impl NativeAuthRuntime {
     ) -> Result<Option<String>, NativeAuthError> {
         let service = self.personal_service()?;
         let mut cancellation = {
+            let pending = LOGOUT_PENDING
+                .try_lock()
+                .map_err(|_| NativeAuthError::LoginInProgress)?;
+            if *pending {
+                return Err(NativeAuthError::LoginInProgress);
+            }
             let _transition = TRANSITION.lock().await;
             if ACTIVE.lock().await.is_some() {
                 return Err(NativeAuthError::LoginInProgress);
@@ -646,12 +715,12 @@ impl NativeAuthRuntime {
     pub(crate) async fn logout_personal_workspace<G>(
         &self,
         marker: &std::path::Path,
-        marker_write: std::io::Result<()>,
+        write_marker: impl FnOnce() -> std::io::Result<()>,
         stop_workspace: impl std::future::Future<Output = Result<G, NativeAuthError>>,
     ) -> Result<G, NativeAuthError> {
         let service = self.personal_service()?;
         service
-            .logout_personal_workspace(marker, marker_write, &service.oidc, stop_workspace)
+            .logout_personal_workspace(marker, write_marker, &service.oidc, stop_workspace)
             .await
     }
 }
@@ -677,15 +746,23 @@ impl AuthService {
     pub(super) async fn logout_personal_workspace<G>(
         &self,
         marker: &std::path::Path,
-        marker_write: std::io::Result<()>,
+        write_marker: impl FnOnce() -> std::io::Result<()>,
         revoker: &impl RefreshRevoker,
         stop_workspace: impl std::future::Future<Output = Result<G, NativeAuthError>>,
     ) -> Result<G, NativeAuthError> {
+        // Serialize marker ownership, and keep interactive login closed after
+        // an incomplete cleanup even if writing its durable marker failed.
+        let mut pending = LOGOUT_PENDING.lock().await;
+        *pending = true;
+        let marker_write = write_marker();
         {
             let _transition = TRANSITION.lock().await;
             set_verified_session(None)?;
             advance();
             *ACTIVE.lock().await = None;
+            if let Ok(mut schedule) = SCHEDULE.lock() {
+                *schedule = None;
+            }
         }
         let guard = if marker_write.is_err() {
             // Without a durable marker, retire the credential before fallible Host cleanup.
@@ -703,6 +780,7 @@ impl AuthService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(NativeAuthError::SecureStorageUnavailable),
         }
+        *pending = false;
         Ok(guard)
     }
 }
@@ -710,6 +788,60 @@ impl AuthService {
 #[cfg(test)]
 mod login_guide_tests {
     use super::*;
+
+    #[test]
+    fn next_login_binds_its_own_host_on_the_same_operator_connection() {
+        let first = Workspace {
+            user_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+        };
+        let second = Workspace {
+            user_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+        };
+        let (first_id, second_id) = (Uuid::now_v7(), Uuid::now_v7());
+        let (client, launcher) = UnixStream::pair().unwrap();
+        let replies = std::thread::spawn(move || {
+            let mut channel = BufReader::new(launcher);
+            for (owner, id) in [(first, first_id), (second, second_id), (first, first_id)] {
+                let mut line = String::new();
+                channel.read_line(&mut line).unwrap();
+                assert!(serde_json::from_str::<Workspace>(&line).unwrap() == owner);
+                writeln!(channel.get_mut(), "{id}").unwrap();
+            }
+        });
+        let mut host = HostOperator::new(client);
+        assert_eq!(host.bind(first), Ok(first_id));
+        assert_eq!(host.bind(first), Ok(first_id));
+        assert_eq!(host.bind(second), Err(NativeAuthError::InvalidTenant));
+        host.release();
+        assert_eq!(host.bind(second), Ok(second_id));
+        host.release();
+        assert_eq!(host.bind(first), Ok(first_id));
+        replies.join().unwrap();
+    }
+
+    #[test]
+    fn next_login_drains_an_outstanding_host_reply_before_binding() {
+        let (client, mut launcher) = UnixStream::pair().unwrap();
+        let old = Uuid::now_v7().to_string();
+        let next = Uuid::now_v7();
+        let mut host = HostOperator::new(client);
+        host.pending_reply = Some(old.as_bytes()[..8].to_vec());
+        writeln!(launcher, "{}", &old[8..]).unwrap();
+        let reply = std::thread::spawn(move || {
+            let mut channel = BufReader::new(launcher);
+            let mut request = String::new();
+            channel.read_line(&mut request).unwrap();
+            writeln!(channel.get_mut(), "{next}").unwrap();
+        });
+        let workspace = Workspace {
+            user_id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+        };
+        assert_eq!(host.bind(workspace), Ok(next));
+        reply.join().unwrap();
+    }
 
     #[tokio::test]
     async fn copies_only_the_current_waiting_attempt() {

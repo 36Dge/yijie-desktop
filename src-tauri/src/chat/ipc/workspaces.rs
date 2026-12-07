@@ -245,7 +245,7 @@ mod tests {
 pub(crate) async fn chat_workspace_catalog_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<WorkspaceCatalog>, ChatIpcError> {
     let request: CommandRequest<EmptyPayload> = decode_request(request)?;
     let manager = chat_runtime
@@ -301,7 +301,7 @@ pub(crate) async fn chat_workspace_catalog_v1(
 pub(crate) async fn chat_create_workspace_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<WorkspaceCreation>, ChatIpcError> {
     let request: CommandRequest<CreateWorkspacePayload> = decode_request(request)?;
     let manager = chat_runtime

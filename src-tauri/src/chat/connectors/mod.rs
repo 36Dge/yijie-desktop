@@ -31,10 +31,10 @@ mod tests;
 
 use super::{authorization::AuthorizationFailure, database::ChatScope, ChatRuntime, RuntimeMode};
 use generated as wire;
+use crate::workspace_state::WorkspaceState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashSet, sync::OnceLock};
-use tauri::State;
 use uuid::Uuid;
 type Error = wire::ErrorCode;
 
@@ -479,7 +479,7 @@ macro_rules! command {
         #[tauri::command]
         pub(crate) async fn $name(
             request: Value,
-            chat_runtime: State<'_, ChatRuntime>,
+            chat_runtime: WorkspaceState<'_, ChatRuntime>,
         ) -> Result<Value, wire::Error> {
             command(request, &chat_runtime, stringify!($name)).await
         }

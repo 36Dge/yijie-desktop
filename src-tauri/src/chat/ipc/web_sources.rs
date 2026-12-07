@@ -57,6 +57,10 @@ impl Default for WebSourceRuntime {
     }
 }
 impl WebSourceRuntime {
+    pub(crate) async fn clear(&self) {
+        self.cache.lock().await.clear();
+    }
+
     async fn icon(&self, url: Url) -> Option<String> {
         let key = url.origin().ascii_serialization();
         let cell = {
@@ -92,7 +96,7 @@ impl WebSourceRuntime {
 #[tauri::command]
 pub async fn chat_web_source_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     icons: State<'_, WebSourceRuntime>,
 ) -> Result<Value, ChatIpcError> {
     let request: CommandRequest<Payload> = decode_request(request)?;

@@ -1,5 +1,6 @@
 use crate::chat::{ChatIpcRuntime, ChatRuntime};
 use crate::native_auth::{personal, CommandError, NativeAuthError, NativeAuthRuntime};
+use crate::workspace_state::{PersonalRuntimes, WorkspaceRuntimes, WorkspaceState};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
@@ -15,7 +16,8 @@ pub(crate) fn ledger_rehearsal_run() -> Option<Uuid> {
         .ok()
         .filter(|id| !id.is_nil())
 }
-struct RehearsalWorkspace(personal::Workspace);
+#[derive(Default)]
+struct RehearsalWorkspaces(std::sync::Mutex<Vec<personal::Workspace>>);
 
 fn directory(app: &AppHandle) -> Result<PathBuf, CommandError> {
     if !personal::requested() || app.config().identifier != "ai.yijie.feat178.desktop" {
@@ -162,7 +164,15 @@ pub(crate) async fn personal_open_workspace(
     let ws = auth.personal_workspace(selected).await?;
     let receiving = crate::personal_migration::preparing_receiver(ws)?;
     if ledger_rehearsal_run().is_some() {
-        app.manage(RehearsalWorkspace(ws));
+        app.manage(RehearsalWorkspaces::default());
+        let visited = app.state::<RehearsalWorkspaces>();
+        let mut accounts = visited
+            .0
+            .lock()
+            .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+        if !accounts.contains(&ws) {
+            accounts.push(ws);
+        }
     }
     tokio::task::spawn_blocking(move || personal::bind_host(ws))
         .await
@@ -170,11 +180,8 @@ pub(crate) async fn personal_open_workspace(
     if auth.personal_current().await? != ws {
         return Err(NativeAuthError::SignedOut.into());
     }
-    if let Some(active) = app.try_state::<ChatRuntime>() {
-        if !active.matches_personal(ws) {
-            return Err(NativeAuthError::InvalidTenant.into());
-        }
-    } else {
+    let new_workspace = WorkspaceState::<ChatRuntime>::get(&app).is_none();
+    if new_workspace {
         let account_dir = crate::chat::personal_sends::account_directory(&folder, ws)
             .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
         let skills = if crate::chat::experts::personal_enabled()
@@ -192,40 +199,44 @@ pub(crate) async fn personal_open_workspace(
         } else {
             crate::skills::SkillRuntime::disabled()
         };
-        app.manage(skills);
-        let roots = app.state::<crate::skills::SkillRuntime>().roots();
-        let chat = ChatRuntime::from_personal(&folder, ws, auth.inner().clone(), roots)
+        let chat = ChatRuntime::from_personal(&folder, ws, auth.inner().clone(), skills.roots())
             .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
-        if app.manage(chat) {
-            let lifecycle = app.state::<ChatRuntime>().lifecycle.clone();
-            app.run_on_main_thread(move || crate::chat::platform_lifecycle::install(lifecycle))
-                .map_err(|_| NativeAuthError::InvalidConfiguration)?;
-            if !personal_qualification_enabled(app.clone()) {
-                // Open only this authenticated account's Host. A failed start
-                // still permits history and the existing user-initiated retry.
-                let runtime = app.state::<ChatRuntime>();
-                if let Err(error) = runtime.start_personal_sidecar(ws).await {
-                    eprintln!("Account Host startup unavailable: {}", error.code());
-                } else if !receiving && std::env::var_os("YIJIE_ACCOUNT_PREVIEW_RUN").is_none() {
-                    if let Err(error) = app.state::<ChatIpcRuntime>().start_scheduled_background(app.clone(), &runtime).await {
-                        eprintln!("Account schedule startup unavailable: {}", error.code());
-                    }
-                }
+        let lifecycle = chat.lifecycle.clone();
+        app.run_on_main_thread(move || crate::chat::platform_lifecycle::install(lifecycle))
+            .map_err(|_| NativeAuthError::InvalidConfiguration)?;
+        *app.state::<PersonalRuntimes>().write().await = Some(WorkspaceRuntimes { chat, skills });
+    }
+    let runtime = WorkspaceState::<ChatRuntime>::get(&app).ok_or(NativeAuthError::SignedOut)?;
+    if !runtime.matches_personal(ws) {
+        return Err(NativeAuthError::InvalidTenant.into());
+    }
+    if new_workspace && !personal_qualification_enabled(app.clone()) {
+        if let Err(error) = runtime.start_personal_sidecar(ws).await {
+            eprintln!("Account Host startup unavailable: {}", error.code());
+        } else if !receiving && std::env::var_os("YIJIE_ACCOUNT_PREVIEW_RUN").is_none() {
+            if let Err(error) = app
+                .state::<ChatIpcRuntime>()
+                .start_scheduled_background(app.clone(), &runtime)
+                .await
+            {
+                eprintln!("Account schedule startup unavailable: {}", error.code());
             }
-        } else if !app.state::<ChatRuntime>().matches_personal(ws) {
-            return Err(NativeAuthError::InvalidTenant.into());
         }
     }
     if auth.personal_current().await? != ws {
         return Err(NativeAuthError::SignedOut.into());
     }
     if receiving {
-        crate::personal_migration::apply(&auth, &app.state::<ChatRuntime>(), ws).await?;
+        crate::personal_migration::apply(&auth, &runtime, ws).await?;
     }
     if !receiving && !personal_qualification_enabled(app.clone()) {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = handle.state::<ChatRuntime>().sync_usage_labels(&handle.state::<NativeAuthRuntime>(), ws).await;
+            if let Some(chat) = WorkspaceState::<ChatRuntime>::get(&handle) {
+                let _ = chat
+                    .sync_usage_labels(&handle.state::<NativeAuthRuntime>(), ws)
+                    .await;
+            }
         });
     }
     Ok(ws)
@@ -234,6 +245,7 @@ pub(crate) async fn personal_open_workspace(
 pub(crate) async fn personal_qualify_binding(
     app: AppHandle,
     auth: State<'_, NativeAuthRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
     rendered_posting_id: Option<Uuid>,
 ) -> Result<Option<&'static str>, CommandError> {
     directory(&app)?;
@@ -274,8 +286,7 @@ pub(crate) async fn personal_qualify_binding(
             .request(app.clone());
         return Ok(None);
     }
-    app.state::<ChatRuntime>()
-        .verify_personal_storage(ws)
+    chat.verify_personal_storage(ws)
         .await
         .map_err(|_| NativeAuthError::SecureStorageUnavailable)?;
     let balance = auth.personal_balance(None).await?;
@@ -432,9 +443,14 @@ pub(crate) fn release_rehearsal_keys(app: &AppHandle) {
     let Ok((_, dir)) = qualification_directory(app) else {
         return;
     };
-    if let Some(ws) = app.try_state::<RehearsalWorkspace>() {
-        if crate::chat::release_rehearsal_keys(ws.0).is_err() {
+    if let Some(visited) = app.try_state::<RehearsalWorkspaces>() {
+        let Ok(accounts) = visited.0.lock() else {
             return;
+        };
+        for ws in accounts.iter() {
+            if crate::chat::release_rehearsal_keys(*ws).is_err() {
+                return;
+            }
         }
     }
     let _ = write_qualification_receipt(
@@ -553,7 +569,7 @@ pub(crate) async fn personal_read_credit_history(
         }
         if query.starts_snapshot() {
             let ws = auth.personal_current().await?;
-            if let Some(chat) = app.try_state::<ChatRuntime>() {
+            if let Some(chat) = WorkspaceState::<ChatRuntime>::get(&app) {
                 let _ = chat.sync_usage_labels(&auth, ws).await;
             }
             if auth.personal_current().await? != ws {
@@ -578,8 +594,7 @@ pub(crate) async fn personal_read_balance(
         (None, None) => None,
         (Some(s), Some(t)) => {
             let workspace = auth.personal_current().await?;
-            let chat = app
-                .try_state::<ChatRuntime>()
+            let chat = WorkspaceState::<ChatRuntime>::get(&app)
                 .ok_or(NativeAuthError::SignedOut)?;
             if !chat.matches_personal(workspace) {
                 return Err(NativeAuthError::InvalidTenant.into());
@@ -603,15 +618,13 @@ pub(crate) async fn personal_logout(
 ) -> Result<(), CommandError> {
     let folder = directory(&app)?;
     let marker_path = folder.join(logout_marker_name());
-    let marker_write = persist_logout_marker(&folder, &marker_path);
     let _workspace = auth
         .logout_personal_workspace(
             &marker_path,
-            marker_write,
+            || persist_logout_marker(&folder, &marker_path),
             stop_personal_workspace(&app, &exit),
         )
         .await?;
-    exit.reopen_personal_login(app.clone());
     Ok(())
 }
 
@@ -620,23 +633,71 @@ async fn stop_personal_workspace<'a>(
     exit: &'a crate::chat::exit_owner::ExitOwner,
 ) -> Result<tokio::sync::MutexGuard<'a, ()>, NativeAuthError> {
     let workspace = exit.personal_workspace_guard().await?;
-    if let Some(chat) = app.try_state::<ChatRuntime>() {
+    if let Some(chat) = WorkspaceState::<ChatRuntime>::get(app) {
         chat.lifecycle
             .transition(crate::chat::lifecycle::Phase::Stopping);
         if let Ok(authority) = chat.authorization_manager() {
             let _ = authority.invalidate_all();
         }
     }
-    app.state::<ChatIpcRuntime>().invalidate_pending_bindings();
-    app.state::<ChatIpcRuntime>().invalidate_all();
-    app.state::<ChatIpcRuntime>()
-        .stop_coordinator()
-        .await
+    let ipc = app.state::<ChatIpcRuntime>();
+    ipc.invalidate_pending_bindings();
+    ipc.invalidate_all();
+    let slot = app.state::<PersonalRuntimes>();
+    let mut runtimes = slot.write().await;
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        let (done, closed) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            crate::chat::platform_lifecycle::uninstall();
+            crate::chat::document_preview_native::close_workspace_preview();
+            let _ = done.send(crate::chat::artifact_media::close_workspace_previews(
+                &handle,
+            ));
+        })
         .map_err(|_| NativeAuthError::TransportFailed)?;
-    if let Some(chat) = app.try_state::<ChatRuntime>() {
-        chat.shutdown_for_app_exit()
+        closed
             .await
+            .map_err(|_| NativeAuthError::TransportFailed)?
             .map_err(|_| NativeAuthError::TransportFailed)?;
     }
+    ipc.finish_personal_logout()
+        .await
+        .map_err(|_| NativeAuthError::TransportFailed)?;
+    app.state::<crate::chat::schedules::ipc::ScheduleIpcRuntime>()
+        .clear();
+    app.state::<crate::chat::ipc::web_sources::WebSourceRuntime>()
+        .clear()
+        .await;
+    crate::chat::personal_sends::clear_foreground_refusals();
+    app.state::<crate::ArtifactFileNativeRuntime>()
+        .invalidate_all();
+    app.state::<crate::ArtifactNativeRuntime>().invalidate_all();
+    app.state::<crate::ArtifactReportNativeRuntime>()
+        .invalidate_all();
+    app.state::<crate::ArtifactVideoNativeRuntime>()
+        .invalidate_all();
+    #[cfg(not(feature = "feat126-s10-driver"))]
+    {
+        app.state::<crate::skills::import_dialog::ImportDialogState>()
+            .clear();
+        app.state::<crate::workflows::WorkflowRuntime>()
+            .invalidate_local()
+            .await;
+    }
+    if let Some(current) = runtimes.as_ref() {
+        current
+            .chat
+            .shutdown_for_app_exit()
+            .await
+            .map_err(|_| NativeAuthError::TransportFailed)?;
+        current
+            .chat
+            .lifecycle
+            .transition(crate::chat::lifecycle::Phase::Stopped);
+    }
+    personal::release_host()?;
+    runtimes.take();
     Ok(workspace)
 }

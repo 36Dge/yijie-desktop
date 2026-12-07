@@ -7,6 +7,7 @@ use super::attachment::{
 };
 use super::authorization::{AuthorizationFailure, ChatAction};
 use super::{ChatError, ChatRuntime, ConversationApplication};
+use crate::workspace_state::WorkspaceState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -488,7 +489,7 @@ async fn project_bounded_file(
 pub async fn chat_read_artifact_file_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     file_runtime: State<'_, ArtifactFileNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<FilePreviewResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -559,7 +560,7 @@ pub async fn chat_read_artifact_file_preview_v1(
 pub async fn chat_save_artifact_file_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     file_runtime: State<'_, ArtifactFileNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<SaveFileResult>, ArtifactNativeError> {
     let request = decode_request(request)?;

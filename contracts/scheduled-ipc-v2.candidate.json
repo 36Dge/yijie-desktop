@@ -15,7 +15,7 @@
     },
     {
       "path": "scripts/generate-scheduled-ipc-v2.mjs",
-      "sha256": "8b46adfc01bbcf0325982b5a0450d3baacf71b0894f88b12008deb48dc7ccde4"
+      "sha256": "a6793ba11b33b30ba62b859bce18581bb4a1da572114383a9c2d9ce3f388a02d"
     },
     {
       "path": "contracts/scheduled-plan-v2.schema.json",

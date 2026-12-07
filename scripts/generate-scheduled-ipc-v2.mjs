@@ -64,7 +64,7 @@ const commands=source['x-commands'];
 ts+='export interface Requests {\n'+commands.map(c=>`"${c.name}":${c.request};`).join('\n')+'\n}\nexport interface Responses {\n'+commands.map(c=>`"${c.name}":${c.response};`).join('\n')+'\n}\n';
 ts+='export const commands = '+JSON.stringify(Object.fromEntries(commands.map(c=>[c.name,{request:c.request,response:c.response,write:c.write,permission:c.permission}])),null,2)+' as const;\n';
 let wrappers='// Generated command allowlist; no dynamic dispatch surface. DO NOT EDIT.\nuse super::ipc;\n';
-for(const c of commands)wrappers+=`#[tauri::command]\npub async fn ${c.name}(request:serde_json::Value,chat_runtime:tauri::State<'_,crate::chat::ChatRuntime>,ipc_runtime:tauri::State<'_,ipc::ScheduleIpcRuntime>)->Result<serde_json::Value,super::ipc_generated::ErrorResponse>{ipc::command(request,&chat_runtime,&ipc_runtime,"${c.name}").await}\n`;
+for(const c of commands)wrappers+=`#[tauri::command]\npub async fn ${c.name}(request:serde_json::Value,chat_runtime:crate::workspace_state::WorkspaceState<'_,crate::chat::ChatRuntime>,ipc_runtime:tauri::State<'_,ipc::ScheduleIpcRuntime>)->Result<serde_json::Value,super::ipc_generated::ErrorResponse>{ipc::command(request,&chat_runtime,&ipc_runtime,"${c.name}").await}\n`;
 rust+='pub(crate) const COMMANDS:&[(&str,&str,&str,&str,bool)] = &[\n'+commands.map(c=>`(${[c.name,c.request,c.response,c.permission].map(JSON.stringify).join(',')},${c.write}),`).join('\n')+'\n];\n';
 const ajv=new Ajv({strict:true,allErrors:true,code:{source:true,esm:true}});addFormats(ajv);ajv.addSchema(resolved);
 const names=[...new Set(['ErrorResponse',...commands.flatMap(c=>[c.request,c.response])])];const exports={};

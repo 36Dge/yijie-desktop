@@ -4,6 +4,7 @@
 use super::{generated as management, selection_generated as wire};
 #[path="selection_retirement.rs"]
 mod retirement;
+use crate::workspace_state::WorkspaceState;
 use crate::chat::{
     database::{ChatRepository, ChatScope, ConversationEnqueueContext, DraftContentBlock},
     error::ChatError,
@@ -624,9 +625,9 @@ fn expert_submission_error(error: ChatError) -> expert_wire::ErrorCode {
 pub(crate) async fn chat_expert_submit_v1(
     request: serde_json::Value,
     app: tauri::AppHandle,
-    chat_runtime: tauri::State<'_, crate::chat::ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, crate::chat::ChatRuntime>,
     ipc_runtime: tauri::State<'_, crate::chat::ipc::ChatIpcRuntime>,
-    skill_runtime: tauri::State<'_, crate::skills::SkillRuntime>,
+    skill_runtime: WorkspaceState<'_, crate::skills::SkillRuntime>,
 ) -> Result<expert_wire::NativeSubmitResponse, expert_wire::Error> {
     use crate::chat::{authorization::AuthorizationFailure, RuntimeMode};
     use expert_wire::ErrorCode as Code;
@@ -881,7 +882,7 @@ pub(crate) async fn chat_expert_submit_v1(
 pub(crate) async fn chat_market_submit_v1(
     request: serde_json::Value,
     app: tauri::AppHandle,
-    chat_runtime: tauri::State<'_, crate::chat::ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, crate::chat::ChatRuntime>,
     ipc_runtime: tauri::State<'_, crate::chat::ipc::ChatIpcRuntime>,
 ) -> Result<wire::SubmitResponse, wire::Error> {
     use crate::chat::{authorization::AuthorizationFailure, RuntimeMode};

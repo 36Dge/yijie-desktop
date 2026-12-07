@@ -34,6 +34,7 @@ use super::feat137::{
 };
 use super::host_domain::HostApprovalDecision;
 use super::{ChatError, ChatRuntime};
+use crate::workspace_state::WorkspaceState;
 use crate::native_auth::{NativeAuthRuntime, NativeProjectionError};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -437,6 +438,13 @@ impl ChatIpcRuntime {
             running.wait_stopped().await?;
         }
         coordinator.take();
+        Ok(())
+    }
+
+    pub(crate) async fn finish_personal_logout(&self) -> Result<(), ChatError> {
+        self.stop_coordinator().await?;
+        self.invalidate_all();
+        *self.inner.host_resume_generation.lock().await = None;
         Ok(())
     }
 
@@ -4480,7 +4488,7 @@ fn map_chat_error(error: ChatError, request_id: Option<Uuid>) -> ChatIpcError {
 #[tauri::command]
 pub async fn chat_get_local_readiness_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::ChatLocalReadiness>, ChatIpcError> {
     let request: CommandRequest<EmptyPayload> = decode_request(request)?;
     let manager = chat_runtime
@@ -4502,7 +4510,7 @@ pub async fn chat_get_local_readiness_v1(
 pub async fn chat_request_local_recovery_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::ChatLocalReadiness>, ChatIpcError> {
     let request: CommandRequest<RecoveryPayload> = decode_request(request)?;
@@ -7716,7 +7724,7 @@ pub(crate) struct ResyncDtoV6 {
 pub async fn chat_renew_context_v1(
     request: Value,
     auth_runtime: State<'_, NativeAuthRuntime>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<BoundContextDto>, ChatIpcError> {
     let request: CommandRequest<BindPayload> = decode_request(request)?;
@@ -7789,7 +7797,7 @@ pub async fn chat_renew_context_v1(
 pub async fn chat_bind_management_context_v1(
     request: Value,
     auth_runtime: State<'_, NativeAuthRuntime>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<BoundContextDto>, ChatIpcError> {
     let request = decode_bind_request(request)?;
@@ -7842,7 +7850,7 @@ pub async fn chat_bind_context_v1(
     request: Value,
     app: AppHandle,
     auth_runtime: State<'_, NativeAuthRuntime>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<BoundContextDto>, ChatIpcError> {
     let request = decode_bind_request(request)?;
@@ -8067,7 +8075,7 @@ pub async fn chat_bind_context_v1(
 #[tauri::command]
 pub async fn chat_list_projects_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<Vec<ProjectDto>>, ChatIpcError> {
     let request: CommandRequest<EmptyPayload> = decode_request(request)?;
@@ -8092,7 +8100,7 @@ pub async fn chat_list_projects_v1(
 #[tauri::command]
 pub async fn chat_pick_project_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<Option<ProjectDto>>, ChatIpcError> {
     let request: CommandRequest<OperationOnlyPayload> = decode_request(request)?;
     validate_operation(request.payload.operation_id, request.request_id)?;
@@ -8118,7 +8126,7 @@ pub async fn chat_pick_project_v1(
 #[tauri::command]
 pub async fn chat_revalidate_project_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<ProjectDto>, ChatIpcError> {
     let request: CommandRequest<ProjectOperationPayload> = decode_request(request)?;
     validate_operation(request.payload.operation_id, request.request_id)?;
@@ -8141,7 +8149,7 @@ pub async fn chat_revalidate_project_v1(
 #[tauri::command]
 pub async fn chat_set_project_pinned_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<OperationDto>, ChatIpcError> {
     let request: CommandRequest<SetProjectPinnedPayload> = decode_request(request)?;
     validate_operation(request.payload.operation_id, request.request_id)?;
@@ -8171,7 +8179,7 @@ pub async fn chat_set_project_pinned_v1(
 #[tauri::command]
 pub async fn chat_remove_project_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<OperationDto>, ChatIpcError> {
     let request: CommandRequest<ProjectOperationPayload> = decode_request(request)?;
     validate_operation(request.payload.operation_id, request.request_id)?;
@@ -8198,7 +8206,7 @@ pub async fn chat_remove_project_v1(
 pub async fn chat_create_session_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CreatedSessionDto>, ChatIpcError> {
     let request: CommandRequest<CreateSessionPayload> = decode_request(request)?;
@@ -8245,7 +8253,7 @@ pub async fn chat_create_session_v1(
 pub async fn chat_submit_turn_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CreatedSessionDto>, ChatIpcError> {
     let request: CommandRequest<SubmitTurnPayload> = decode_request(request)?;
@@ -8285,7 +8293,7 @@ pub async fn chat_submit_turn_v1(
 #[tauri::command]
 pub async fn chat_pick_attachments_v2(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     app: AppHandle,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<Vec<AttachmentDto>>, ChatIpcError> {
@@ -8364,7 +8372,7 @@ pub async fn chat_pick_attachments_v2(
 #[tauri::command]
 pub async fn chat_import_attachments_v2(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     app: AppHandle,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<Vec<AttachmentDto>>, ChatIpcError> {
@@ -8454,7 +8462,7 @@ pub struct AttachmentPresentationDto {
 pub async fn chat_attachment_presentation_v2(
     request: Value,
     webview: tauri::WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
     image_runtime: State<'_, super::ArtifactNativeRuntime>,
 ) -> Result<CommandResponse<AttachmentPresentationDto>, ChatIpcError> {
@@ -8621,7 +8629,7 @@ pub async fn chat_attachment_presentation_v2(
 #[tauri::command]
 pub async fn chat_list_draft_attachments_v2(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<Vec<AttachmentDto>>, ChatIpcError> {
     let request: CommandRequest<ListDraftAttachmentsPayload> = decode_request_v2(request)?;
     let draft_target = draft_target(request.payload.draft_target, request.request_id)?;
@@ -8648,7 +8656,7 @@ pub async fn chat_list_draft_attachments_v2(
 #[tauri::command]
 pub async fn chat_remove_attachment_v2(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<OperationDto>, ChatIpcError> {
     let request: CommandRequest<RemoveAttachmentPayload> = decode_request_v2(request)?;
@@ -8691,7 +8699,7 @@ pub async fn chat_remove_attachment_v2(
 pub async fn chat_create_session_v2(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CreatedSessionDto>, ChatIpcError> {
     let request: CommandRequest<CreateSessionV2Payload> = decode_request_v2(request)?;
@@ -8728,7 +8736,7 @@ pub async fn chat_create_session_v2(
 pub async fn chat_submit_turn_v2(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CreatedSessionDto>, ChatIpcError> {
     let request: CommandRequest<SubmitTurnV2Payload> = decode_request_v2(request)?;
@@ -8764,7 +8772,7 @@ pub async fn chat_submit_turn_v2(
 #[tauri::command]
 pub async fn chat_read_credits_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::credits_generated::CreditView>, ChatIpcError> {
     let parsed: CommandRequest<Option<super::turn_timing_generated::TurnTimingRequest>> =
         decode_request(request)?;
@@ -8790,7 +8798,7 @@ pub async fn chat_read_credits_v1(
 #[tauri::command]
 pub async fn chat_read_turn_timing_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::turn_timing_generated::TurnTimingView>, ChatIpcError> {
     let request: CommandRequest<super::turn_timing_generated::TurnTimingRequest> =
@@ -8821,7 +8829,7 @@ pub async fn chat_read_turn_timing_v1(
 #[tauri::command]
 pub async fn chat_read_turn_model_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::turn_model_generated::TurnModelView>, ChatIpcError> {
     let request: CommandRequest<super::turn_model_generated::TurnModelRequest> =
         decode_request(request)?;
@@ -8843,7 +8851,7 @@ pub async fn chat_read_turn_model_v1(
 #[tauri::command]
 pub async fn chat_get_session_purpose_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::session_purpose_generated::SessionPurposeView>, ChatIpcError> {
     let request: CommandRequest<SessionControlPlanePayload> = decode_request(request)?;
@@ -8861,7 +8869,7 @@ pub async fn chat_get_session_purpose_v1(
 #[tauri::command]
 pub async fn chat_list_sessions_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<SessionPageDto>, ChatIpcError> {
     let request: CommandRequest<ListSessionsPayload> = decode_request(request)?;
@@ -8906,7 +8914,7 @@ pub async fn chat_list_sessions_v1(
 #[tauri::command]
 pub async fn chat_load_native_history_v6(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<Value, ChatIpcError> {
     load_native_history(request, chat_runtime, ipc_runtime, false, false).await
@@ -8916,7 +8924,7 @@ pub async fn chat_load_native_history_v6(
 pub async fn chat_load_native_history_v7(
     request: Value,
     include_mcp_call_times: Option<bool>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<Value, ChatIpcError> {
     load_native_history(
@@ -8931,7 +8939,7 @@ pub async fn chat_load_native_history_v7(
 
 async fn load_native_history(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
     publication: bool,
     include_mcp_call_times: bool,
@@ -8986,7 +8994,7 @@ async fn load_native_history(
 #[tauri::command]
 pub async fn chat_load_history_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<HistoryPageDto>, ChatIpcError> {
     let request: CommandRequest<SessionReadPayload> = decode_request(request)?;
@@ -9039,7 +9047,7 @@ pub async fn chat_load_history_v1(
 pub async fn chat_load_history_v2(
     request: Value,
     include_user_message_skills: Option<bool>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<HistoryPageDtoV2>, ChatIpcError> {
     let request: CommandRequest<SessionReadPayload> = decode_request_v2(request)?;
@@ -9112,7 +9120,7 @@ pub async fn chat_load_history_v2(
 pub async fn chat_load_history_v3(
     request: Value,
     include_user_message_skills: Option<bool>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<Value, ChatIpcError> {
     if request_schema_version(&request) == Some(CHAT_IPC_V6_SCHEMA_VERSION) {
@@ -9410,7 +9418,7 @@ pub async fn chat_load_history_v3(
 #[tauri::command]
 pub async fn chat_load_reasoning_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<Vec<ReasoningItemDto>>, ChatIpcError> {
     let request: CommandRequest<ReasoningPayload> = decode_request(request)?;
@@ -9436,7 +9444,7 @@ pub async fn chat_load_reasoning_v1(
 #[tauri::command]
 pub async fn chat_rename_session_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<OperationDto>, ChatIpcError> {
     let request: CommandRequest<RenameSessionPayload> = decode_request(request)?;
     validate_operation(request.payload.operation_id, request.request_id)?;
@@ -9467,7 +9475,7 @@ pub async fn chat_rename_session_v1(
 #[tauri::command]
 pub async fn chat_set_session_pinned_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<OperationDto>, ChatIpcError> {
     let request: CommandRequest<SetSessionPinnedPayload> = decode_request(request)?;
     validate_operation(request.payload.operation_id, request.request_id)?;
@@ -9498,7 +9506,7 @@ pub async fn chat_set_session_pinned_v1(
 pub async fn chat_interrupt_turn_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CreatedSessionDto>, ChatIpcError> {
     let request: CommandRequest<SessionOperationPayload> = decode_request(request)?;
@@ -9537,7 +9545,7 @@ pub async fn chat_interrupt_turn_v1(
 pub async fn chat_delete_session_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CleanupStatusDto>, ChatIpcError> {
     let request: CommandRequest<SessionOperationPayload> = decode_request(request)?;
@@ -9576,7 +9584,7 @@ pub async fn chat_delete_session_v1(
 #[tauri::command]
 pub async fn chat_get_cleanup_status_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<Option<CleanupStatusDto>>, ChatIpcError> {
     let request: CommandRequest<CleanupStatusPayload> = decode_request(request)?;
@@ -9603,7 +9611,7 @@ pub async fn chat_get_cleanup_status_v1(
 #[tauri::command]
 pub async fn chat_get_session_control_plane_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<ControlPlaneDto>, ChatIpcError> {
     let request: CommandRequest<SessionControlPlanePayload> = decode_request(request)?;
@@ -9630,7 +9638,7 @@ pub async fn chat_get_session_control_plane_v1(
 #[tauri::command]
 pub async fn chat_resync_session_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<ResyncDto>, ChatIpcError> {
     let request: CommandRequest<SessionReadPayload> = decode_request(request)?;
@@ -9687,7 +9695,7 @@ pub async fn chat_resync_session_v1(
 pub async fn chat_resync_session_v2(
     request: Value,
     include_user_message_skills: Option<bool>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<Value, ChatIpcError> {
     if request_schema_version(&request) == Some(CHAT_IPC_V6_SCHEMA_VERSION) {
@@ -10004,7 +10012,7 @@ pub async fn chat_resync_session_v2(
 #[tauri::command]
 pub async fn chat_decide_approval_v6(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Value, ChatIpcError> {
     let request: CommandRequest<DecideApprovalV6Payload> = decode_request_v6(request)?;
     if !chat_runtime.feat134_streaming_enabled()
@@ -10067,7 +10075,7 @@ pub async fn chat_subscribe_session_v1(
     request: Value,
     include_mcp_call_times: Option<bool>,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<Value, ChatIpcError> {
     if request_schema_version(&request) == Some(CHAT_IPC_V6_SCHEMA_VERSION) {
@@ -10281,7 +10289,7 @@ pub async fn chat_subscribe_session_v1(
 #[tauri::command]
 pub async fn chat_unsubscribe_session_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CancelledDto>, ChatIpcError> {
     let request: CommandRequest<UnsubscribePayload> = decode_request(request)?;
@@ -10323,7 +10331,7 @@ pub async fn chat_unsubscribe_session_v1(
 #[tauri::command]
 pub async fn chat_cancel_request_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CancelledDto>, ChatIpcError> {
     let request: CommandRequest<CancelPayload> = decode_request(request)?;
@@ -10375,7 +10383,7 @@ fn require_runtime_permissions(request_id: Uuid) -> Result<(), ChatIpcError> {
 #[tauri::command]
 pub async fn chat_get_permissions_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::runtime_permissions::PermissionState>, ChatIpcError> {
     let r: CommandRequest<PermissionSessionPayload> = decode_request(request)?;
     require_runtime_permissions(r.request_id)?;
@@ -10400,7 +10408,7 @@ pub async fn chat_get_permissions_v1(
 #[tauri::command]
 pub async fn chat_set_permissions_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::runtime_permissions::PermissionState>, ChatIpcError> {
     let r: CommandRequest<SetPermissionPayload> = decode_request(request)?;
     require_runtime_permissions(r.request_id)?;
@@ -10431,7 +10439,7 @@ pub async fn chat_set_permissions_v1(
 pub async fn chat_runtime_approvals_v2(
     request: Value,
     include_command_options: Option<bool>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::runtime_permissions::RuntimeApprovalSnapshot>, ChatIpcError> {
     let r: CommandRequest<PermissionSessionPayload> = decode_request(request)?;
     require_runtime_permissions(r.request_id)?;
@@ -10456,7 +10464,7 @@ pub async fn chat_runtime_approvals_v2(
 #[tauri::command]
 pub async fn chat_decide_runtime_approval_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::runtime_permissions::RuntimeApproval>, ChatIpcError> {
     let r: CommandRequest<RuntimeApprovalDecisionPayload> = decode_request(request)?;
     require_runtime_permissions(r.request_id)?;
@@ -10490,7 +10498,7 @@ pub async fn chat_decide_runtime_approval_v1(
 #[tauri::command]
 pub async fn chat_decide_runtime_approval_v2(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::runtime_permissions::RuntimeApproval>, ChatIpcError> {
     let r: CommandRequest<RuntimeApprovalDecisionPayload> = decode_request(request)?;
     require_runtime_permissions(r.request_id)?;
@@ -10516,7 +10524,7 @@ pub async fn chat_decide_runtime_approval_v2(
 #[tauri::command]
 pub async fn chat_runtime_approvals_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::runtime_permissions::RuntimeApprovalSnapshot>, ChatIpcError> {
     let mut result = chat_runtime_approvals_v2(request, None, chat_runtime).await?;
     result.data.requests.retain(|r| r.kind != "mcp");
@@ -10602,7 +10610,7 @@ struct ModelSessionPayload {
 #[tauri::command]
 pub async fn chat_model_catalog_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     _ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::models_generated::Catalog>, ChatIpcError> {
     let request: CommandRequest<EmptyPayload> = decode_request(request)?;
@@ -10616,7 +10624,7 @@ pub async fn chat_model_catalog_v1(
 #[tauri::command]
 pub async fn chat_model_state_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     _ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::models::ModelState>, ChatIpcError> {
     let request: CommandRequest<ModelSessionPayload> = decode_request(request)?;
@@ -10630,7 +10638,7 @@ pub async fn chat_model_state_v1(
 #[tauri::command]
 pub async fn chat_select_model_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     _ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::models::ModelState>, ChatIpcError> {
     let request: CommandRequest<ModelSelectionPayload> = decode_request(request)?;
@@ -10656,7 +10664,7 @@ struct CancelDeliveryPayload {
 #[tauri::command]
 pub async fn chat_delivery_state_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     _ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<Vec<super::delivery::DeliveryState>>, ChatIpcError> {
     let request: CommandRequest<ModelSessionPayload> = decode_request(request)?;
@@ -10670,7 +10678,7 @@ pub async fn chat_delivery_state_v1(
 #[tauri::command]
 pub async fn chat_cancel_unsent_delivery_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     _ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::delivery::CancelReceipt>, ChatIpcError> {
     let request: CommandRequest<CancelDeliveryPayload> = decode_request(request)?;
@@ -10689,7 +10697,7 @@ pub async fn chat_cancel_unsent_delivery_v1(
 #[tauri::command]
 pub async fn chat_recover_model_v2(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     _ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<super::models::ModelState>, ChatIpcError> {
     let request: CommandRequest<ModelSelectionPayload> = decode_request(request)?;
@@ -10710,7 +10718,7 @@ pub async fn chat_recover_model_v2(
 pub async fn chat_model_submit_v1(
     request: Value,
     app: AppHandle,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<CommandResponse<CreatedSessionDto>, ChatIpcError> {
     let request: CommandRequest<ModelSubmissionPayload> = decode_request(request)?;
@@ -10768,7 +10776,7 @@ fn require_user_input(id: Uuid) -> Result<(), ChatIpcError> {
 #[tauri::command]
 pub async fn chat_user_input_snapshot_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::user_input_generated::UserInputSnapshot>, ChatIpcError> {
     let r: CommandRequest<PermissionSessionPayload> = decode_request(request)?;
     require_user_input(r.request_id)?;
@@ -10787,7 +10795,7 @@ pub async fn chat_user_input_snapshot_v1(
 #[tauri::command]
 pub async fn chat_context_window_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::context_window_generated::ContextWindowSnapshot>, ChatIpcError> {
     let r: CommandRequest<super::context_window_generated::ContextWindowQuery> =
         decode_request(request)?;
@@ -10832,21 +10840,21 @@ async fn user_input_lookup(
 #[tauri::command]
 pub async fn chat_user_input_read_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::user_input_generated::UserInputRequest>, ChatIpcError> {
     user_input_lookup(request, &chat_runtime, "read").await
 }
 #[tauri::command]
 pub async fn chat_user_input_touch_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::user_input_generated::UserInputRequest>, ChatIpcError> {
     user_input_lookup(request, &chat_runtime, "touch").await
 }
 #[tauri::command]
 pub async fn chat_user_input_answer_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<CommandResponse<super::user_input_generated::UserInputRequest>, ChatIpcError> {
     let r: CommandRequest<UserInputAnswerPayload> = decode_request(request)?;
     require_user_input(r.request_id)?;

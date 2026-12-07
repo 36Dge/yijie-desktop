@@ -246,6 +246,20 @@ def issue_leaf(key,dest):
                  "-set_serial","0x"+secrets.token_hex(15),"-days","1","-sha256","-extfile",dest/"client.ext","-out",dest/"host.pem"])
     (dest/"host.csr").unlink();(dest/"client.ext").unlink()
 
+def serve_host_bindings(channel, issue_identity):
+    while request := channel.readline(160):
+        try:
+            data = json.loads(request)
+            if set(data) != {"user_id", "tenant_id"}:
+                raise ValueError
+            user, tenant = (uuid.UUID(data[name]) for name in ("user_id", "tenant_id"))
+            if not user.int or not tenant.int:
+                raise ValueError
+            reply = issue_identity(user, tenant) + "\n"
+        except (ValueError, OSError, infra.LocalError, subprocess.CalledProcessError):
+            reply = "unavailable\n"
+        channel.write(reply.encode())
+
 def run_account_app(app,env,operator_root=None):
     # Only the owned native client inherits the socket. It requests its leaf
     # after the API has authenticated the workspace and returned both UUIDs.
@@ -255,17 +269,10 @@ def run_account_app(app,env,operator_root=None):
         with subprocess.Popen([str(app)], cwd=ROOT, env=env, pass_fds=(client.fileno(),)) as process:
             client.close()
             with operator.makefile("rwb",buffering=0) as channel:
-                request=channel.readline(160)
-                if request:
-                    try:
-                        data=json.loads(request)
-                        if set(data)!={"user_id","tenant_id"}:raise ValueError
-                        user,tenant=(uuid.UUID(data[name]) for name in ("user_id","tenant_id"))
-                        if not user.int or not tenant.int:raise ValueError
-                        instance=host_identity(user,tenant,operator_root)
-                        channel.write((instance+"\n").encode())
-                    except (ValueError,OSError,infra.LocalError,subprocess.CalledProcessError):
-                        with contextlib.suppress(OSError):channel.write(b"unavailable\n")
+                try:
+                    serve_host_bindings(channel, functools.partial(host_identity, operator_root=operator_root))
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # The client closed its endpoint during normal shutdown.
             return process.wait()
 
 def browser_trust():
@@ -501,25 +508,21 @@ def run_locked(opts):
     ):
         infra.wait_url("https://localhost:19443/ready")
         if api.poll() is not None or sms.poll() is not None:raise infra.LocalError("账号 API 或短信适配器未能启动。")
-        while True:
-            with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
-            e=dict(client_env, YIJIE_PERSONAL_HOST_BINARY=str(host), YIJIE_PERSONAL_HOST_SHA256=host_digest)
-            e.update(runtime)
-            e.update(cutover_env)
-            e.update(ui_env)
+        with host.open("rb") as hf: host_digest=hashlib.file_digest(hf,"sha256").hexdigest()
+        e=dict(client_env, YIJIE_PERSONAL_HOST_BINARY=str(host), YIJIE_PERSONAL_HOST_SHA256=host_digest)
+        e.update(runtime)
+        e.update(cutover_env)
+        e.update(ui_env)
+        if opts.qualify:
+            e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
+                     YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
+            e["YIJIE_ACCOUNT_OBSERVE_LOGIN"] = "true"
+        if opts.qualify_ledger: e["YIJIE_ACCOUNT_LEDGER_REHEARSAL"]="true"
+        code=run_account_app(app,e,receipt_dir if opts.qualify_ledger else None)
+        if code:
             if opts.qualify:
-                e.update(YIJIE_PERSONAL_QUALIFICATION="true",YIJIE_PERSONAL_RUN=run_id,
-                         YIJIE_PERSONAL_QUALIFY_SECONDS=str(seconds))
-                e["YIJIE_ACCOUNT_OBSERVE_LOGIN"] = "true"
-            if opts.qualify_ledger: e["YIJIE_ACCOUNT_LEDGER_REHEARSAL"]="true"
-            code=run_account_app(app,e,receipt_dir if opts.qualify_ledger else None)
-            if opts.qualify:
-                if code not in (0,87):
-                    return 8  # cause unknown until diagnosed
-                break
-            if code!=87:
-                if code:raise infra.LocalError("账号客户端异常退出。")
-                break
+                return 8  # cause unknown until diagnosed
+            raise infra.LocalError("账号客户端异常退出。")
     if client_env.get("YIJIE_PERSONAL_DAILY_SESSION") == "true":
         # A browser tab can outlive the session. A bare signed executable has
         # no operator connection, so cold returns must enter the normal launcher.

@@ -4,10 +4,11 @@ use super::{
     artifact_native::{ArtifactNativeCode, ArtifactNativeError, ArtifactNativeResponse},
     ChatRuntime,
 };
+use crate::workspace_state::WorkspaceState;
 use serde::Serialize;
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{Manager, WebviewWindow};
 
 pub fn enabled() -> bool {
     std::env::var("YIJIE_ARTIFACT_MEDIA_ENABLED").as_deref() == Ok("true")
@@ -84,11 +85,22 @@ pub struct HtmlPreviewResult {
 #[cfg(target_os = "macos")]
 thread_local! { static HTML_VIEWS:std::cell::RefCell<std::collections::HashMap<String,wry::WebView>>=std::cell::RefCell::new(std::collections::HashMap::new()); }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn close_workspace_previews(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let labels = HTML_VIEWS.with(|views| views.borrow().keys().cloned().collect::<Vec<_>>());
+    for label in labels {
+        if let Some(window) = app.get_window(&label) {
+            window.close()?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn chat_open_artifact_html_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<ArtifactNativeResponse<HtmlPreviewResult>, ArtifactNativeError> {
     let request = super::artifact_file_native::decode_request(request)?;
     let fail = |c| ArtifactNativeError::new(Some(request.request_id), c);

@@ -7,6 +7,7 @@ use super::authorization::{AuthorizationFailure, ChatAction};
 use super::document_preview_content::{self as content, Section, SOURCE_BUDGET};
 use super::message_file_preview::{MessageFile, MessageFileInfo};
 use super::{ChatRuntime, ConversationApplication};
+use crate::workspace_state::WorkspaceState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -284,7 +285,7 @@ pub(super) async fn read_source(
 pub async fn chat_document_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     image_runtime: State<'_, super::ArtifactNativeRuntime>,
     file_runtime: State<'_, super::ArtifactFileNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<ResultData>, ArtifactNativeError> {
@@ -681,11 +682,11 @@ fn monitor(
             if !live.load(Ordering::Acquire) {
                 break;
             }
-            let runtime = app.state::<ChatRuntime>();
-            let reason = match now() {
-                Err(_) => Some("unavailable"),
-                Ok(time) if time >= expires => Some("expired"),
-                Ok(time) => match authorize(&runtime, context) {
+            let runtime = WorkspaceState::<ChatRuntime>::get(&app);
+            let reason = match (runtime, now()) {
+                (None, _) | (_, Err(_)) => Some("unavailable"),
+                (_, Ok(time)) if time >= expires => Some("expired"),
+                (Some(runtime), Ok(time)) => match authorize(&runtime, context) {
                     Err(Code::Unauthenticated | Code::Forbidden) => Some("forbidden"),
                     Err(_) => Some("unavailable"),
                     Ok(()) => match application
@@ -712,6 +713,9 @@ fn monitor(
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use platform::close_workspace_preview;
+
+#[cfg(target_os = "macos")]
 mod platform {
     use super::*;
     use std::{
@@ -736,6 +740,9 @@ mod platform {
         }
     }
     thread_local! {static CURRENT:RefCell<Option<View>>=const{RefCell::new(None)};static CANCELLED:RefCell<std::collections::VecDeque<(Uuid,Uuid)>>=const{RefCell::new(std::collections::VecDeque::new())};static CLEANUP_INSTALLED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+    pub(crate) fn close_workspace_preview() {
+        CURRENT.with(|view| { view.borrow_mut().take(); });
+    }
     fn bounds(parent: &WebviewWindow, v: &Viewport) -> Result<wry::Rect, Code> {
         if ![v.x, v.y, v.width, v.height, v.dpr]
             .iter()
@@ -857,9 +864,7 @@ mod platform {
             if !flag.replace(true) {
                 parent.on_window_event(|event| {
                     if matches!(event, tauri::WindowEvent::Destroyed) {
-                        CURRENT.with(|s| {
-                            s.borrow_mut().take();
-                        });
+                        close_workspace_preview();
                     }
                 });
             }

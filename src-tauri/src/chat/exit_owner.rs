@@ -1,5 +1,6 @@
 //! A Tauri-owned task survives repeated quit requests and retains normal stop work.
 use super::{lifecycle::Phase, ChatIpcRuntime, ChatRuntime};
+use crate::workspace_state::WorkspaceState;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -130,7 +131,6 @@ pub(crate) fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
 
 #[derive(Default)]
 pub(crate) struct ExitOwner {
-    reopen_login: AtomicBool,
     started: AtomicBool,
     ready: AtomicBool,
     personal_workspace: tokio::sync::Mutex<()>,
@@ -139,10 +139,6 @@ pub(crate) struct ExitOwner {
 impl ExitOwner {
     pub(crate) fn ready(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
-    }
-    pub(crate) fn reopen_personal_login(&self, app: tauri::AppHandle) {
-        self.reopen_login.store(true, Ordering::SeqCst);
-        self.request(app);
     }
     pub(crate) async fn personal_workspace_guard(
         &self,
@@ -162,37 +158,25 @@ impl ExitOwner {
         }
         self.ready.store(true, Ordering::SeqCst);
         eprintln!("FEAT-164 normal app cleanup complete");
-        app.exit(if self.reopen_login.load(Ordering::SeqCst) {
-            87
-        } else {
-            0
-        });
+        app.exit(0);
     }
 
     pub(crate) fn request(&self, app: tauri::AppHandle) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
-        let chat_was_open = if let Some(chat) = app.try_state::<ChatRuntime>() {
+        if let Some(chat) = WorkspaceState::<ChatRuntime>::get(&app) {
             chat.lifecycle.transition(Phase::Stopping);
-            true
-        } else {
-            false
-        };
+        }
         let task = tauri::async_runtime::spawn(async move {
             let owner = app.state::<ExitOwner>();
-            if crate::native_auth::personal::requested() {
-                // Opening a workspace may still be binding its Host or registering
-                // ChatRuntime. The started flag stops later opens from entering.
-                let _opening = owner.personal_workspace.lock().await;
-                if !chat_was_open {
-                    let Some(chat) = app.try_state::<ChatRuntime>() else {
-                        owner.finish_exit(&app).await;
-                        return;
-                    };
-                    chat.lifecycle.transition(Phase::Stopping);
-                }
-            }
+            // Drain any workspace open or logout before choosing the runtime to stop.
+            let _workspace = owner.personal_workspace.lock().await;
+            let Some(chat) = WorkspaceState::<ChatRuntime>::get(&app) else {
+                owner.finish_exit(&app).await;
+                return;
+            };
+            chat.lifecycle.transition(Phase::Stopping);
             let mut reported = false;
             loop {
                 let stopped = tokio::time::timeout(
@@ -203,9 +187,7 @@ impl ExitOwner {
                 if matches!(stopped, Ok(Ok(()))) {
                     break;
                 }
-                app.state::<ChatRuntime>()
-                    .lifecycle
-                    .transition(Phase::StopPending);
+                chat.lifecycle.transition(Phase::StopPending);
                 if !reported {
                     eprintln!("FEAT-155 STOP_PENDING: waiting for normal coordinator stop");
                     reported = true;
@@ -216,25 +198,20 @@ impl ExitOwner {
                 .shutdown_for_app_exit()
                 .await;
             while super::document_runtime::work_pending() {
-                app.state::<ChatRuntime>().lifecycle.transition(Phase::StopPending);
+                chat.lifecycle.transition(Phase::StopPending);
                 if !reported {
-                    eprintln!("FEAT-171 STOP_PENDING: waiting for normal document preview completion");
+                    eprintln!(
+                        "FEAT-171 STOP_PENDING: waiting for normal document preview completion"
+                    );
                     reported = true;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
             loop {
-                if app
-                    .state::<ChatRuntime>()
-                    .shutdown_for_app_exit()
-                    .await
-                    .is_ok()
-                {
+                if chat.shutdown_for_app_exit().await.is_ok() {
                     break;
                 }
-                app.state::<ChatRuntime>()
-                    .lifecycle
-                    .transition(Phase::StopPending);
+                chat.lifecycle.transition(Phase::StopPending);
                 if !reported {
                     eprintln!("FEAT-155 STOP_PENDING: managed process or database still owned");
                     reported = true;
@@ -254,9 +231,7 @@ impl ExitOwner {
             {
                 return;
             }
-            app.state::<ChatRuntime>()
-                .lifecycle
-                .transition(Phase::Stopped);
+            chat.lifecycle.transition(Phase::Stopped);
             owner.finish_exit(&app).await;
         });
         if let Ok(mut owner) = self.task.lock() {

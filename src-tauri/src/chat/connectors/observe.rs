@@ -1,6 +1,7 @@
 //! Scoped projections and private approvals for actual market turns.
 //! Renderer IDs only select local records; they never supply Host authority.
 use super::{broker_generated, control::ControlError, host_generated as wire, selection_generated};
+use crate::workspace_state::WorkspaceState;
 use crate::chat::{
     authorization::{AuthorizationFailure, ChatAuthorizationManager},
     database::ChatScope,
@@ -9,7 +10,6 @@ use crate::chat::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
-use tauri::State;
 use uuid::Uuid;
 
 type Code = wire::ErrorCode;
@@ -522,7 +522,7 @@ fn failure(request: &Value, code: Code) -> wire::NativeError {
 #[tauri::command]
 pub(crate) async fn chat_market_observe_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Value, wire::NativeError> {
     let decoded: wire::NativeObserveRequest = serde_json::from_value(request.clone())
         .map_err(|_| failure(&request, Code::InvalidRequest))?;
@@ -540,7 +540,7 @@ pub(crate) async fn chat_market_observe_v1(
 #[tauri::command]
 pub(crate) async fn chat_market_approval_decide_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Value, wire::NativeError> {
     let decoded: wire::NativeApprovalDecideRequest = serde_json::from_value(request.clone())
         .map_err(|_| failure(&request, Code::InvalidRequest))?;
@@ -559,7 +559,7 @@ pub(crate) async fn chat_market_approval_decide_v1(
 #[tauri::command]
 pub(crate) async fn chat_market_remembered_rules_v1(
     request: Value,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Value, wire::NativeError> {
     let decoded: wire::NativeRememberedRulesRequest = serde_json::from_value(request.clone())
         .map_err(|_| failure(&request, Code::InvalidRequest))?;

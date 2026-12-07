@@ -241,13 +241,15 @@ async function cancel(restart = false) {
 }
 async function qualifyHost() {
   if (phase.value!=="ready" || binding.value==="pending" || binding.value==="done") return;
+  const epoch = generation;
   binding.value="pending";
   try {
     const next = await invoke<string | null>("personal_qualify_binding", { renderedPostingId: null });
+    if (epoch !== generation) return;
     binding.value="done";
     if (next === "ledger_ready") window.dispatchEvent(new Event("yijie:observe-credit-history"));
   }
-  catch { binding.value="failed"; }
+  catch { if (epoch === generation) binding.value="failed"; }
 }
 watch([qualifyEnabled, phase], ([enabled, current]) => {
   if (accountCandidate && enabled && current === "ready") void qualifyHost();
@@ -257,17 +259,28 @@ function logout() {
 }
 
 async function closeSession(message: string) {
-  if (phase.value === "closing") return;
-  ++generation;
+  if (phase.value === "closing" || phase.value === "login") return;
+  const epoch = ++generation;
   phase.value = "closing";
   note.value = message;
   unmountWorkspace();
   clearAccount();
-  try { await invoke("personal_logout"); }
-  catch {
+  linkAttempt.value = null;
+  copying.value = false;
+  preview.value = null;
+  binding.value = "available";
+  try {
+    await invoke("personal_logout");
+  } catch {
+    if (epoch !== generation) return;
     phase.value = "close-failed";
     note.value = "退出账号尚未完成。请检查网络和本机存储后重试。";
+    return;
   }
+  if (epoch !== generation) return;
+  window.history.replaceState(null, "", "/login");
+  note.value = "";
+  phase.value = "login";
 }
 
 // Vue handles ordinary component updates. A full reload can discard the

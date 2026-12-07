@@ -5,6 +5,7 @@ use super::artifact::{
 use super::artifact_native::{ArtifactNativeCode, ArtifactNativeError, ArtifactNativeResponse};
 use super::authorization::{AuthorizationFailure, ChatAction};
 use super::{ChatError, ChatRuntime, ConversationApplication};
+use crate::workspace_state::WorkspaceState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -502,7 +503,7 @@ async fn project_bounded_report(bytes: Vec<u8>) -> Result<ReportPreviewResult, A
 pub async fn chat_read_artifact_report_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     report_runtime: State<'_, ArtifactReportNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<ReportPreviewResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -562,7 +563,7 @@ pub async fn chat_read_artifact_report_preview_v1(
 pub async fn chat_save_artifact_report_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     report_runtime: State<'_, ArtifactReportNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<SaveReportResult>, ArtifactNativeError> {
     let request = decode_request(request)?;

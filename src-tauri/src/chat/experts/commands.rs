@@ -1,6 +1,7 @@
 //! Safe Native expert commands. Every mutation shares the existing market
 //! admission gate; SQLite remains the conversation authority.
 use super::{generated as wire, store};
+use crate::workspace_state::WorkspaceState;
 use crate::chat::{
     authorization::{AuthorizationFailure, ChatAuthorizationManager},
     connectors::{control::ExpertControlError, selection_generated},
@@ -793,8 +794,8 @@ macro_rules! command {
         #[tauri::command]
         pub(crate) async fn $name(
             request: Value,
-            chat_runtime: tauri::State<'_, ChatRuntime>,
-            skill_runtime: tauri::State<'_, SkillRuntime>,
+            chat_runtime: WorkspaceState<'_, ChatRuntime>,
+            skill_runtime: WorkspaceState<'_, SkillRuntime>,
         ) -> Result<Value, wire::Error> {
             command(request, &chat_runtime, &skill_runtime, stringify!($name)).await
         }

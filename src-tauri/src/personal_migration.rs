@@ -692,12 +692,11 @@ pub(crate) async fn personal_transfer_decision(
 }
 #[tauri::command]
 pub(crate) async fn personal_apply_approved_migration(
-    app: tauri::AppHandle,
+    chat: crate::workspace_state::WorkspaceState<'_, ChatRuntime>,
     auth: tauri::State<'_, NativeAuthRuntime>,
 ) -> Result<(), crate::native_auth::CommandError> {
-    use tauri::Manager;
     let ws = auth.personal_current().await?;
-    apply(&auth, &app.state::<ChatRuntime>(), ws).await?;
+    apply(&auth, &chat, ws).await?;
     Ok(())
 }
 
@@ -712,7 +711,8 @@ pub(crate) async fn personal_resume_workspace_tasks(
         if preparing_receiver(current)? {
             return Err(NativeAuthError::HandoverPending.into());
         }
-        let chat = app.state::<ChatRuntime>();
+        let chat = crate::workspace_state::WorkspaceState::<ChatRuntime>::get(&app)
+            .ok_or(NativeAuthError::SignedOut)?;
         if !chat.matches_personal(current) {
             return Err(NativeAuthError::InvalidTenant.into());
         }

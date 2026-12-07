@@ -38,6 +38,66 @@ const PHASE: &str = "YIJIE_TEST_LOGOUT_MARKER_PHASE";
 const DIRECTORY_PREFIX: &str = "yijie-logout-restart-";
 
 #[tokio::test]
+async fn confirmed_logout_retires_the_credential_and_accepts_a_new_login_in_place() {
+    // Personal auth has process-wide login state. Keep the normal sign-out and
+    // the following sign-in in one process, independent of other auth tests.
+    if std::env::var_os(PHASE).is_none() {
+        let name = concat!(
+            module_path!(),
+            "::confirmed_logout_retires_the_credential_and_accepts_a_new_login_in_place"
+        );
+        run_phase(
+            name.split_once("::").unwrap().1,
+            &std::env::temp_dir(),
+            "in-place",
+        )
+        .unwrap();
+        return;
+    }
+    let previous = stored(epoch_seconds().unwrap());
+    let (mut auth, _) = service(RefreshTokenRecord::Missing);
+    auth.store = Arc::new(TestRefreshTokenStore::new(&previous).unwrap());
+    let revoker = TestRevoker {
+        revoked: StdMutex::new(Vec::new()),
+    };
+    let marker = std::env::temp_dir().join(format!("yijie-logout-{}", uuid::Uuid::now_v7()));
+    auth.logout_personal_workspace(&marker, || fs::write(&marker, []), &revoker, async {
+        assert!(marker.is_file());
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    assert!(!marker.exists());
+    assert_eq!(
+        revoker.revoked.lock().unwrap().as_slice(),
+        [previous.refresh_token.as_str()]
+    );
+    assert!(auth.load_bound_refresh().await.unwrap().is_none());
+    assert!(auth
+        .restore_at_startup(true, &marker)
+        .await
+        .unwrap()
+        .is_none());
+    auth.install_issued_tokens(IssuedTokens {
+        access_token: SecretValue::new("second-test-access".into()),
+        refresh_token: SecretValue::new("second-test-refresh".into()),
+        expires_in: Duration::from_secs(600),
+    })
+    .await
+    .unwrap();
+    assert!(auth.usable_access_token().await.is_some());
+    assert_eq!(
+        auth.load_bound_refresh()
+            .await
+            .unwrap()
+            .unwrap()
+            .refresh_token,
+        "second-test-refresh"
+    );
+}
+
+#[tokio::test]
 async fn failed_logout_marker_keeps_account_signed_out_after_restart() {
     let Some(phase) = std::env::var_os(PHASE) else {
         let full_name = concat!(
@@ -103,7 +163,7 @@ async fn failed_logout_marker_keeps_account_signed_out_after_restart() {
                 revoked: StdMutex::new(Vec::new()),
             };
             let marker_write = Err(io::Error::other("test marker writer unavailable"));
-            auth.logout_personal_workspace(&marker, marker_write, &revoker, async {
+            auth.logout_personal_workspace(&marker, || marker_write, &revoker, async {
                 // Host cleanup may fail. Revocation and durable deletion must already be complete.
                 assert_eq!(revoker.revoked.lock().unwrap().as_slice(), [refresh]);
                 assert!(!store.credential.try_exists().unwrap());

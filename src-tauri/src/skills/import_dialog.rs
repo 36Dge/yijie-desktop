@@ -1,6 +1,7 @@
 use super::market_v2::{enabled, failure, host, validate_operation};
 use super::market_v2_generated::{ErrorResponse, Operation};
 use super::SkillRuntime;
+use crate::workspace_state::WorkspaceState;
 use crate::chat::ChatRuntime;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -233,7 +234,7 @@ pub(crate) fn skills_open_import_v2(
     dialog_id: String,
     events: Channel<ImportDrag>,
     state: State<'_, ImportDialogState>,
-    runtime: State<'_, SkillRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
 ) -> Result<(), ErrorResponse> {
     require_main(&webview)?;
     validate_operation(&dialog_id)?;
@@ -284,8 +285,8 @@ pub(crate) async fn skills_confirm_import_v2(
     dialog_id: String,
     selection_id: String,
     state: State<'_, ImportDialogState>,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Operation, ErrorResponse> {
     require_main(&webview)?;
     let file = state.with_dialog(&dialog_id, |dialog| dialog.selected_file(&selection_id))?;

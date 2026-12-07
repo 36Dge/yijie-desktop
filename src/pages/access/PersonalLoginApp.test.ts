@@ -260,6 +260,51 @@ it("keeps the workspace closed when logout overtakes startup restoration", async
 
 const workspace = { tenant_id: "2cb364ee-f10a-4c2f-a15f-ceb238b01a3d", user_id: "0ae94c93-4285-4539-ab57-656f41dfbd5b" };
 
+it("returns a signed-in window to the welcome page and opens a different account from its login button", async () => {
+  const second = { tenant_id: "e27ac03b-8ce5-42f3-bf97-1c54d542d64c", user_id: "96033b8a-0cfe-448e-bff8-f2ea53639189" };
+  let active = workspace;
+  let finishLogout!: () => void;
+  invoke.mockImplementation(async (op: string) => {
+    if (op === "personal_restore_session") return { nickname: "第一个账号" };
+    if (op === "personal_open_workspace") return active;
+    if (op === "personal_logout") return new Promise<void>(resolve => { finishLogout = resolve; });
+    if (op === "personal_login") {
+      active = second;
+      return "第二个账号";
+    }
+    return null;
+  });
+  usePermissionStore.mockImplementation(() => ({ phase: "ready", ensureInitialized: vi.fn(), isReady: true,
+    selectedTenantId: active.tenant_id, hasCapability: () => true }));
+  const wrapper = mountLogin();
+  try {
+    await vi.waitFor(() => expect(wrapper.text()).toContain("新建任务"));
+    expect(personalAccountLabel()).toBe("第一个账号");
+    window.history.replaceState(null, "", "/chat");
+    window.dispatchEvent(new Event(personalLogoutEvent));
+    window.dispatchEvent(new Event(personalLogoutEvent));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("新建任务");
+    expect(wrapper.get('[role="status"]').text()).toContain("正在安全退出账号");
+    expect(wrapper.find("button.primary").exists()).toBe(false);
+    expect(personalAccountLabel()).toBe("");
+
+    finishLogout();
+    await flushPromises();
+    expect(window.location.pathname).toBe("/login");
+    expect(wrapper.get("h1").text()).toBe("欢迎来到易界 AI");
+    expect(wrapper.get("button.primary").text()).toBe("登录");
+    expect(invoke.mock.calls.filter(([op]) => op === "personal_logout")).toHaveLength(1);
+    expect(invoke.mock.calls.map(([op]) => op)).not.toContain("personal_login");
+    await wrapper.get("button.primary").trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("新建任务"));
+    expect(personalAccountLabel()).toBe("第二个账号");
+    expect(usePermissionStore).toHaveBeenCalledTimes(2);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it.each(["restored", "interactive"])("opens a %s workspace without an interrupting action", async entry => {
   let finishOpening!: (value: typeof workspace) => void;
   invoke.mockImplementation(async (op: string) => {
@@ -356,7 +401,8 @@ it.each(["initialization", "navigation", "refresh"])("returns to login on confir
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("personal_logout"));
     finishNavigation?.();
     await flushPromises();
-    expect(wrapper.get('[role="status"]').text()).toContain("正在返回登录页");
+    expect(wrapper.get("button.primary").text()).toBe("登录");
+    expect(wrapper.get('[role="status"]').text()).toBe("");
     expect(wrapper.text()).not.toContain("新建任务");
     expect(wrapper.text()).not.toContain("重新读取权限");
     expect(personalAccountLabel()).toBe("");
@@ -403,7 +449,7 @@ it("keeps an expired workspace closed while retrying an incomplete sign-out", as
     await wrapper.get("button").trigger("click");
     await flushPromises();
     expect(logoutAttempts).toBe(2);
-    expect(wrapper.find("button").exists()).toBe(false);
+    expect(wrapper.get("button.primary").text()).toBe("登录");
     expect(usePermissionStore).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     expect(personalAccountLabel()).toBe("");

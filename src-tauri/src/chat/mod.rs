@@ -65,6 +65,7 @@ pub(crate) mod user_input_generated;
 pub(crate) mod context_window_generated;
 mod worker;
 
+use crate::workspace_state::WorkspaceState;
 use crate::feat126_secure_storage::Feat126SecureStorageProfile;
 use crate::local_profile::LocalRuntimeProfile;
 use crate::native_auth::NativeAuthRuntime;
@@ -142,7 +143,6 @@ use serde::Serialize;
 use sidecar::{SidecarState, SidecarSupervisor};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::State;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 use worker::DatabaseWorker;
@@ -514,8 +514,7 @@ impl ChatRuntime {
         }
     }
 
-    /// A login client binds one verified workspace per process. A normal, managed
-    /// restart after logout releases every previous account-scoped resource.
+    /// Each verified login receives its own account-scoped runtime.
     pub(crate) fn from_personal(
         base: &std::path::Path,
         ws: crate::native_auth::personal::Workspace,
@@ -1222,15 +1221,26 @@ impl ChatRuntime {
         }
         self.wait_builtin_web_shutdown().await?;
         *self.host_bridge.lock().await = None;
-        let mut slot = self.worker.lock().await;
-        if let Some(worker) = slot.as_ref() {
-            if worker.has_other_owners() {
+        // A closed preview's monitor releases its database handle on its next tick.
+        // Give existing readers time to finish before reporting incomplete cleanup.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let mut slot = self.worker.lock().await;
+            if !document_runtime::work_pending()
+                && !slot.as_ref().is_some_and(DatabaseWorker::has_other_owners)
+            {
+                if let Some(worker) = slot.as_ref() {
+                    worker.checkpoint_for_exit().await?;
+                }
+                slot.take();
+                return Ok(());
+            }
+            drop(slot);
+            if tokio::time::Instant::now() >= deadline {
                 return Err(ChatError::CleanupIncomplete);
             }
-            worker.checkpoint_for_exit().await?;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        slot.take();
-        Ok(())
     }
 
     async fn wait_builtin_web_shutdown(&self) -> Result<(), ChatError> {
@@ -1551,14 +1561,14 @@ fn storage_readiness_for_error(error: ChatError) -> ChatStorageReadiness {
 
 #[tauri::command]
 pub async fn chat_foundation_status(
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<ChatFoundationStatus, ChatCommandError> {
     runtime.foundation_status().await.map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn chat_pick_project(
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Option<database::ProjectSummary>, ChatCommandError> {
     runtime.pick_project().await.map_err(Into::into)
 }
@@ -1566,7 +1576,7 @@ pub async fn chat_pick_project(
 #[tauri::command]
 pub async fn chat_revalidate_project(
     project_id: String,
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<database::ProjectSummary, ChatCommandError> {
     runtime
         .revalidate_project(project_id)
@@ -1576,7 +1586,7 @@ pub async fn chat_revalidate_project(
 
 #[tauri::command]
 pub async fn chat_list_projects(
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Vec<database::ProjectSummary>, ChatCommandError> {
     runtime.list_projects().await.map_err(Into::into)
 }
@@ -1584,21 +1594,21 @@ pub async fn chat_list_projects(
 #[tauri::command]
 pub async fn chat_remove_project(
     project_id: String,
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<(), ChatCommandError> {
     runtime.remove_project(project_id).await.map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn chat_start_local_host(
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SidecarState, ChatCommandError> {
     runtime.start_sidecar().await.map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn chat_stop_local_host(
-    runtime: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<SidecarState, ChatCommandError> {
     runtime.stop_sidecar().await.map_err(Into::into)
 }

@@ -7,6 +7,7 @@ use super::artifact_native::{
 };
 use super::authorization::{AuthorizationFailure, ChatAction};
 use super::{ChatError, ChatRuntime, ConversationApplication};
+use crate::workspace_state::WorkspaceState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -808,7 +809,7 @@ fn schedule_expiry(webview: &WebviewWindow, delay_seconds: u64) {
 pub async fn chat_open_artifact_video_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     video_runtime: State<'_, ArtifactVideoNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<OpenVideoPreviewResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -839,7 +840,7 @@ pub async fn chat_open_artifact_video_preview_v1(
 pub async fn chat_release_artifact_video_preview_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     video_runtime: State<'_, ArtifactVideoNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<ReleaseVideoPreviewResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -877,7 +878,7 @@ pub async fn chat_release_artifact_video_preview_v1(
 pub async fn chat_save_artifact_video_v1(
     request: Value,
     webview: WebviewWindow,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     video_runtime: State<'_, ArtifactVideoNativeRuntime>,
 ) -> Result<ArtifactNativeResponse<SaveVideoResult>, ArtifactNativeError> {
     let request = decode_request(request)?;
@@ -1266,6 +1267,10 @@ pub fn handle_video_protocol(
     };
     tauri::async_runtime::spawn(async move {
         let runtime = app.state::<ArtifactVideoNativeRuntime>();
+        let Some(chat) = WorkspaceState::<ChatRuntime>::get(&app) else {
+            responder.respond(protocol_not_found());
+            return;
+        };
         // WebKit may request audio, video and metadata concurrently. Queue normal
         // bursts before reserving memory instead of revoking a valid preview.
         // The queue, active reads, memory and wait duration all remain bounded.
@@ -1371,7 +1376,7 @@ pub fn handle_video_protocol(
         };
         let body = if binding.requires_full_validation {
             match authorized_video(
-                app.state::<ChatRuntime>().inner(),
+                &chat,
                 binding.context_id,
                 locator,
                 now,
@@ -1443,7 +1448,7 @@ pub fn handle_video_protocol(
             }
         } else {
             match authorized_video_range(
-                app.state::<ChatRuntime>().inner(),
+                &chat,
                 binding.context_id,
                 locator,
                 now,

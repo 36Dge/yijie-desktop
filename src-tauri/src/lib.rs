@@ -26,8 +26,11 @@ use chat::{
     ArtifactVideoNativeRuntime, ChatIpcRuntime, ChatRuntime,
 };
 use local_profile::LocalRuntimeProfile;
+#[cfg(not(feature = "feat126-s10-driver"))]
+use workspace_state::WorkspaceState;
 use native_auth::NativeAuthRuntime;
 mod personal_account;
+mod workspace_state;
 #[cfg(all(feature = "personal-dev-hmr", debug_assertions, target_os = "macos"))]
 mod personal_dev_hmr;
 mod personal_migration;
@@ -81,7 +84,7 @@ async fn native_auth_local_whitelist_login(
 async fn native_auth_logout(
     app: tauri::AppHandle,
     runtime: State<'_, NativeAuthRuntime>,
-    chat_runtime: State<'_, ChatRuntime>,
+    chat_runtime: WorkspaceState<'_, ChatRuntime>,
     chat_ipc_runtime: State<'_, ChatIpcRuntime>,
 ) -> Result<AuthStatus, CommandError> {
     let status = runtime.logout().await?;
@@ -378,6 +381,7 @@ pub fn run() {
             let app_data_directory = skills::acceptance_app_data(app_data_directory)
                 .map_err(|error| std::io::Error::other(error.code()))?;
             if account {
+                app.manage(workspace_state::PersonalRuntimes::default());
                 #[cfg(target_os = "macos")]
                 chat::exit_owner::install_system_quit(app.handle())?;
                 personal_account::start_qualification_deadline(app.handle())?;

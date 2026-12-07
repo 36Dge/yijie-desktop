@@ -3,9 +3,9 @@ use super::market_v2_generated::{
     Bundle, Catalog, DependencyState, ErrorResponse, InstallState, Mutation, Operation, Origin,
     Skill,
 };
+use crate::workspace_state::WorkspaceState;
 use crate::chat::ChatRuntime;
 use sha2::{Digest, Sha256};
-use tauri::State;
 use uuid::Uuid;
 
 pub(crate) fn enabled() -> bool {
@@ -35,8 +35,8 @@ pub(super) async fn host(
 
 #[tauri::command]
 pub async fn skills_list_v2(
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Catalog, ErrorResponse> {
     let result = match host(&runtime, &chat, "plugin.read").await {
         Ok(host) => host.skill_market_catalog().await,
@@ -57,8 +57,8 @@ pub async fn skills_list_v2(
 #[tauri::command]
 pub async fn skills_mutate_v2(
     request: Mutation,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Operation, ErrorResponse> {
     request
         .validate()
@@ -71,8 +71,8 @@ pub async fn skills_mutate_v2(
 #[tauri::command]
 pub async fn skills_operation_v2(
     operation_id: String,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Operation, ErrorResponse> {
     validate_operation(&operation_id)?;
     host(&runtime, &chat, "plugin.read")
@@ -83,8 +83,8 @@ pub async fn skills_operation_v2(
 #[tauri::command]
 pub async fn skills_cancel_v2(
     operation_id: String,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Operation, ErrorResponse> {
     validate_operation(&operation_id)?;
     host(&runtime, &chat, "plugin.manage")
@@ -103,8 +103,8 @@ pub(super) fn validate_operation(id: &str) -> Result<(), ErrorResponse> {
 #[tauri::command]
 pub async fn skills_import_v2(
     operation_id: String,
-    runtime: State<'_, SkillRuntime>,
-    chat: State<'_, ChatRuntime>,
+    runtime: WorkspaceState<'_, SkillRuntime>,
+    chat: WorkspaceState<'_, ChatRuntime>,
 ) -> Result<Option<Operation>, ErrorResponse> {
     validate_operation(&operation_id)?;
     let host = host(&runtime, &chat, "plugin.manage").await?;
