@@ -1183,7 +1183,7 @@ async function submitDraft(recoverExpert: boolean): Promise<void> {
       return;
     }
     if (named.kind === "select") {
-      if (!await expertPicker.select(named.entry)) {
+      if (!await expertPicker.select(named.entry, { prepareIfNeeded: true })) {
         transientNotice.value = expertPicker.error.value ?? "专家选择未完成，请检查专家状态后再发送。";
         return;
       }
@@ -1597,7 +1597,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
         </template>
         <template v-if="selectedExpert" #expert-control><ChatExpertChip :expert="selectedExpert" :disabled="expertRemovalBlocked || expertPicker.pending.value" :pending="expertBinding?.state === 'applying'" @details="showExpertDetails" @remove="removeExpert" /></template>
         <template v-if="expertsUiEnabled && !isDraftMode && permissionScope.hasCapability('plugin.read')" #expert-picker="{ close }">
-          <ChatExpertControl :entries="expertResources.entries" :selected="selectedExpert" :disabled="expertRemovalBlocked || expertContextBlocked || expertPicker.pending.value" :loading="!expertResources.snapshot && expertResources.refreshing" :refreshing="!!expertResources.snapshot && expertResources.refreshing" :error="expertPicker.error.value ?? expertResources.error" :execution-available="expertResources.snapshot?.executionAvailable === true" :can-manage="expertResources.canManage" :busy-keys="expertResources.busy" :operation-errors="expertResources.operationErrors" :pending-keys="expertPendingKeys" @refresh="refreshExpertPicker" @select="selectExpert($event, close)" @close="close" @manage="browseExperts" />
+          <ChatExpertControl :entries="expertResources.entries" :selected="selectedExpert" :disabled="expertRemovalBlocked || expertContextBlocked || expertPicker.pending.value" :loading="!expertResources.snapshot && expertResources.refreshing" :refreshing="!!expertResources.snapshot && expertResources.refreshing" :error="expertPicker.error.value ?? expertResources.error" :execution-available="expertResources.snapshot?.executionAvailable === true" :busy-keys="expertResources.busy" :operation-errors="expertResources.operationErrors" :pending-keys="expertPendingKeys" @refresh="refreshExpertPicker" @select="selectExpert($event, close)" @close="close" @manage="browseExperts" />
         </template>
         <template v-if="!isDraftMode" #shop-control>
           <ChatShopControl :model="shopPreview" :disabled="composerSubmissionState !== 'idle'" />
@@ -1886,7 +1886,7 @@ defineExpose({ committingDraft: computed(() => submitRequested.value || composer
       >
         <template v-if="selectedExpert" #expert-control><ChatExpertChip :expert="selectedExpert" :disabled="expertRemovalBlocked || expertPicker.pending.value" :pending="expertBinding?.state === 'applying'" @details="showExpertDetails" @remove="removeExpert" /></template>
         <template v-if="expertsUiEnabled && !isDraftMode && permissionScope.hasCapability('plugin.read')" #expert-picker="{ close }">
-          <ChatExpertControl :entries="expertResources.entries" :selected="selectedExpert" :disabled="expertRemovalBlocked || expertContextBlocked || expertPicker.pending.value" :loading="!expertResources.snapshot && expertResources.refreshing" :refreshing="!!expertResources.snapshot && expertResources.refreshing" :error="expertPicker.error.value ?? expertResources.error" :execution-available="expertResources.snapshot?.executionAvailable === true" :can-manage="expertResources.canManage" :busy-keys="expertResources.busy" :operation-errors="expertResources.operationErrors" :pending-keys="expertPendingKeys" @refresh="refreshExpertPicker" @select="selectExpert($event, close)" @close="close" @manage="browseExperts" />
+          <ChatExpertControl :entries="expertResources.entries" :selected="selectedExpert" :disabled="expertRemovalBlocked || expertContextBlocked || expertPicker.pending.value" :loading="!expertResources.snapshot && expertResources.refreshing" :refreshing="!!expertResources.snapshot && expertResources.refreshing" :error="expertPicker.error.value ?? expertResources.error" :execution-available="expertResources.snapshot?.executionAvailable === true" :busy-keys="expertResources.busy" :operation-errors="expertResources.operationErrors" :pending-keys="expertPendingKeys" @refresh="refreshExpertPicker" @select="selectExpert($event, close)" @close="close" @manage="browseExperts" />
         </template>
         <template v-if="!isDraftMode" #shop-control>
           <ChatShopControl :model="shopPreview" :disabled="composerSubmissionState !== 'idle' || isStreaming || chatStore.selectedAccessMode === 'history-only'" />

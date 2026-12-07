@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from "vue";
 import { NButton } from "naive-ui";
 import type { CatalogEntry, ExpertSelection } from "../../domain/experts-v2.generated";
-import { expertResourceLabels } from "../../domain/expert-ui";
 import ExpertAvatar from "../experts/ExpertAvatar.vue";
 import ChatResourcePanel from "./ChatResourcePanel.vue";
 import ChatResourceCheck from "./ChatResourceCheck.vue";
@@ -15,7 +14,6 @@ const props = defineProps<{
   refreshing?: boolean;
   error: string | null;
   executionAvailable: boolean;
-  canManage: boolean;
   busyKeys: ReadonlySet<string>;
   operationErrors: Readonly<Record<string, string>>;
   pendingKeys: readonly string[];
@@ -25,21 +23,20 @@ const query = ref("");
 const defaultExpertLimit = 7;
 const key = (entry: CatalogEntry) => `${entry.display.expertId}@${entry.display.version}`;
 const selected = (entry: CatalogEntry) => props.selected?.expertId === entry.display.expertId && props.selected.version === entry.display.version;
+const readyEntries = computed(() => props.entries.filter(entry => entry.state === "ready"));
 const filtered = computed(() => {
   const search = query.value.trim().toLocaleLowerCase();
-  if (!search) return props.entries.slice(0, defaultExpertLimit);
-  return props.entries.filter(entry => [entry.display.displayName, entry.display.subtitle, entry.description, entry.platform, ...entry.tags].join(" ").toLocaleLowerCase().includes(search));
+  if (!search) return readyEntries.value.slice(0, defaultExpertLimit);
+  return readyEntries.value.filter(entry => [entry.display.displayName, entry.display.subtitle, entry.description, entry.platform, ...entry.tags].join(" ").toLocaleLowerCase().includes(search));
 });
 function unavailable(entry: CatalogEntry): boolean {
-  return props.disabled || !props.executionAvailable || props.busyKeys.has(key(entry)) || props.pendingKeys.includes(key(entry)) ||
-    !["ready", "available"].includes(entry.state) || (entry.state === "available" && !props.canManage);
+  return props.disabled || !props.executionAvailable || props.busyKeys.has(key(entry)) || props.pendingKeys.includes(key(entry));
 }
 function status(entry: CatalogEntry): string {
-  if (props.busyKeys.has(key(entry))) return "正在准备…";
+  if (props.busyKeys.has(key(entry))) return "正在更新…";
   if (props.operationErrors[key(entry)]) return props.operationErrors[key(entry)]!;
   if (props.pendingKeys.includes(key(entry))) return "状态待确认";
-  if (entry.state === "ready") return "";
-  return expertResourceLabels[entry.state] ?? "状态待确认";
+  return "";
 }
 function choose(entry: CatalogEntry): void { if (!unavailable(entry)) emit("select", entry); }
 function navigate(event: KeyboardEvent): void {
@@ -60,7 +57,7 @@ onMounted(() => emit("refresh"));
     <p v-if="loading" class="expert-menu__notice" role="status">正在读取专家列表…</p>
     <p v-else-if="refreshing" class="expert-menu__refresh-status" role="status">正在更新专家状态…</p>
     <div v-if="error" class="expert-menu__notice" role="alert"><p>{{ error }}</p><NButton size="small" :disabled="loading || refreshing" @click="$emit('refresh')">重试</NButton></div>
-    <p v-else-if="!loading && !executionAvailable" class="expert-menu__notice" role="status">专家服务尚未就绪，请前往管理页检查。</p>
+    <p v-else-if="!loading && readyEntries.length && !executionAvailable" class="expert-menu__notice" role="status">专家服务尚未就绪，请前往管理页检查。</p>
     <ul v-if="filtered.length" class="expert-menu__list" role="radiogroup" aria-label="选择当前专家" @keydown="navigate">
       <li v-for="entry in filtered" :key="key(entry)" role="none" :aria-busy="busyKeys.has(key(entry))">
         <button type="button" class="expert-menu__option" role="radio" :aria-checked="selected(entry)" :disabled="unavailable(entry)"  @click="choose(entry)">
@@ -70,15 +67,11 @@ onMounted(() => emit("refresh"));
         </button>
       </li>
     </ul>
-    <div v-else-if="!loading && !error" class="expert-menu__empty"><span>{{ entries.length ? '没有找到匹配的专家' : '暂无可用专家' }}</span><NButton v-if="query" quaternary @click="query = ''">清空搜索</NButton></div>
+    <div v-else-if="!loading && !error" class="expert-menu__empty"><span>{{ readyEntries.length ? '没有找到匹配的专家' : '暂无已召唤的专家' }}</span><NButton v-if="query" quaternary @click="query = ''">清空搜索</NButton></div>
   </ChatResourcePanel>
 </template>
 
 <style scoped>
-.expert-menu { --yj-resource-list-max: var(--yj-layout-skill-list-max); }
-.expert-menu :deep(.chat-resource-panel__body) { height: var(--yj-resource-list-max); flex: 1 1 auto; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--yj-color-border-strong) transparent; }
-.expert-menu :deep(.chat-resource-panel__body::-webkit-scrollbar) { width: var(--yj-space-1); }
-.expert-menu :deep(.chat-resource-panel__body::-webkit-scrollbar-thumb) { border-radius: var(--yj-radius-full); background: var(--yj-color-border-strong); }
 .expert-menu__refresh-status { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; margin: -1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 .expert-menu__notice { margin: 0; padding: var(--yj-space-2) var(--yj-space-4); color: var(--yj-color-text-secondary); font-size: var(--yj-font-size-caption); }
 .expert-menu__notice p { margin: 0 0 var(--yj-space-2); }

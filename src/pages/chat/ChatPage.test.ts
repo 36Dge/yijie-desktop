@@ -3,7 +3,7 @@ import { chatRenderMeasurements, setChatRenderMeasurementEnabled } from "../../d
 import ChatAttachmentChip from "../../components/chat/ChatAttachmentChip.vue";
 import { InsufficientPersonalCredits } from "../../api/personal-sends";
 import { createExpertNativeClient, ExpertClientError, expertNativeClient } from "../../api/expert-native-client";
-import { expertDisplay, expertEntry, expertSnapshot } from "../../test/expert-fixture";
+import { expertDisplay, expertEntry, expertSnapshot, expertTestId } from "../../test/expert-fixture";
 import { usePermissionStore } from "../../stores/permission.store";
 import * as localProfile from "../../authorization/local-profile";
 import * as personalProfile from "../../authorization/personal-profile";
@@ -2241,15 +2241,19 @@ describe("FEAT-126 ChatPage", () => {
     wrapper.unmount();
   });
 
-  it("continues to bind a genuine named expert while skills are enabled", async () => {
+  it("prepares and binds an explicitly named expert while skills are enabled", async () => {
     skillFlag.enabled = expertFlag.enabled = true;
     vi.spyOn(skillNativeClient, "list").mockResolvedValue({ schemaVersion: 1, scannedAt: "", skills: [installedSkill] });
-    const { wrapper, store } = await mountPage("/chat");
+    const { wrapper, store, pinia } = await mountPage("/chat");
+    useExpertsStore(pinia).snapshot = { ...expertSnapshot(), executionAvailable: true };
+    const prepare = vi.spyOn(expertNativeClient, "prepare").mockImplementation(async (_context, expert, operationId) =>
+      ({ expert, operationId, action: "prepare", state: "succeeded" }));
     const send = vi.spyOn(store, "createSessionWithResult").mockResolvedValue(acceptedSubmission());
     const text = `请调用${expertDisplay.displayName}，整理资料。`;
     await wrapper.get("textarea").setValue(text);
     await wrapper.get('[aria-label="发送任务"]').trigger("click");
     await flushPromises();
+    expect(prepare).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledWith(null, text, newTaskModelArgs[0], undefined, { expectedBindingRevision: 0, expert: { expertId: expertDisplay.expertId, version: expertDisplay.version } });
     wrapper.unmount();
   });
@@ -3281,13 +3285,36 @@ it.skipIf(!chatModelsEnabled)("lets the user reselect an unavailable expert in p
   wrapper.unmount();
 });
 
+it("opens an empty expert picker after switching to an account with no prepared experts", async () => {
+  expertFlag.enabled = true;
+  const { wrapper, store, pinia, router } = await mountPage("/chat");
+  expect(useExpertsStore(pinia).entries[0]?.state).toBe("ready");
+  const read = vi.spyOn(expertNativeClient, "snapshot").mockResolvedValue({ ...expertSnapshot(), executionAvailable: true });
+  const prepare = vi.spyOn(expertNativeClient, "prepare");
+  usePermissionStore(pinia).selectedTenantId = expertTestId(91);
+  store.context = { ...store.context!, contextId: expertTestId(92) };
+  await wrapper.get('[aria-label="可添加文件、技能、连接器，或选择专家"]').trigger("click");
+  await flushPromises();
+  await new DOMWrapper(document.querySelector<HTMLElement>('[data-resource-menu="experts"]')!).trigger("mouseenter");
+  await flushPromises();
+  const menu = new DOMWrapper(document.querySelector<HTMLElement>(".expert-menu")!);
+  expect(read).toHaveBeenLastCalledWith(expertTestId(92));
+  expect(menu.get(".expert-menu__empty").text()).toBe("暂无已召唤的专家");
+  expect(menu.find('[role="radio"]').exists()).toBe(false);
+  await menu.get("footer button").trigger("click");
+  await flushPromises();
+  expect(router.currentRoute.value.path).toBe("/plugins");
+  expect(router.currentRoute.value.query).toMatchObject({ tab: "experts", from: "/chat" });
+  expect(prepare).not.toHaveBeenCalled();
+});
+
 it.each(["new", "existing"] as const)("inline expert picker applies the %s selection without navigation or sending", async target => {
   expertFlag.enabled = true;
   const active = target === "existing", path = active ? `/chat/${SESSION_ID}` : "/chat";
   const { wrapper, router, pinia } = await mountPage(path, active);
   const chosen = { ...expertDisplay, expertId: "second-expert", displayName: "第二位专家" };
   const entry = { ...expertEntry, display: chosen, state: "ready" as const };
-  const snapshot = { ...expertSnapshot(entry), executionAvailable: true };
+  const snapshot = { ...expertSnapshot(), experts: [expertEntry, entry], executionAvailable: true };
   useExpertsStore(pinia).snapshot = snapshot;
   vi.spyOn(expertNativeClient, "snapshot").mockResolvedValue(snapshot);
   const binding = vi.spyOn(expertNativeClient, "setBinding").mockImplementation(async (_ctx, payload) => ({
@@ -3303,6 +3330,7 @@ it.each(["new", "existing"] as const)("inline expert picker applies the %s selec
     await flushPromises();
   };
   await open();
+  expect(document.querySelectorAll('.expert-menu [role="radio"]')).toHaveLength(1);
   await new DOMWrapper(document.querySelector<HTMLElement>('.expert-menu [role="radio"]')!).trigger("click");
   await flushPromises();
   expect(router.currentRoute.value.path).toBe(path);

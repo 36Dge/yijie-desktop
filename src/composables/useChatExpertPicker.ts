@@ -16,13 +16,14 @@ export function useChatExpertPicker(sessionId: () => string | null, disabled: ()
   }, { flush: "sync" });
   onScopeDispose(() => { disposed = true; generation++; });
 
-  async function select(requested: CatalogEntry): Promise<boolean> {
+  async function select(requested: CatalogEntry, { prepareIfNeeded = false } = {}): Promise<boolean> {
     if (disposed || pending.value || disabled() || !resources.contextId || !resources.snapshot?.executionAvailable) return false;
     const entry = resources.entries.find(item => item.display.expertId === requested.display.expertId && item.display.version === requested.display.version);
-    if (!entry || !["ready", "available"].includes(entry.state)) return false;
+    if (!entry) return false;
+    const canPrepare = prepareIfNeeded && entry.state === "available" && resources.canManage;
+    if (entry.state !== "ready" && !canPrepare) return false;
     const key = `${entry.display.expertId}@${entry.display.version}`;
-    if (resources.busy.has(key) || ["pending", "unknown"].includes(resources.operations[key]?.state ?? "") ||
-      (entry.state === "available" && !resources.canManage)) return false;
+    if (resources.busy.has(key) || ["pending", "unknown"].includes(resources.operations[key]?.state ?? "")) return false;
     const session = sessionId(), original = generation;
     const current = () => !disposed && original === generation;
     const selected = session ? bindings.bindings[session]?.expert : drafts.expert("new");
@@ -33,7 +34,7 @@ export function useChatExpertPicker(sessionId: () => string | null, disabled: ()
     }
     pending.value = true;
     try {
-      if (entry.state !== "ready") {
+      if (canPrepare) {
         const prepared = await resources.execute(entry.display, "prepare");
         if (!current()) return false;
         if (!prepared) { error.value = resources.operationErrors[key] ?? "专家资源准备尚未完成，请前往管理页查看。"; return false; }

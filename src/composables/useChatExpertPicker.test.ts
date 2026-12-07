@@ -39,7 +39,8 @@ it("prefills a ready expert, updates untouched copy on switching, and refills an
   expect(submit).not.toHaveBeenCalled();
 });
 it("selects a new draft expert without navigation or submission and preserves all draft content", async () => {
-  const drafts = useChatComposerDraftStore();
+  const drafts = useChatComposerDraftStore(), resources = useExpertsStore();
+  resources.snapshot = { ...resources.snapshot!, canManage: false };
   drafts.texts = { new: "保留正文" } as typeof drafts.texts;
   drafts.setExpert("new", { ...expertDisplay, expertId: "previous" });
   const submit = vi.spyOn(expertNativeClient, "submit"), bind = vi.spyOn(expertNativeClient, "setBinding");
@@ -49,15 +50,24 @@ it("selects a new draft expert without navigation or submission and preserves al
   expect(route.value.fullPath).toBe("/chat");
   expect(submit).not.toHaveBeenCalled(); expect(bind).not.toHaveBeenCalled();
 });
-it("prepares an available resource before selecting its exact ready version", async () => {
+it("does not prepare or select a menu option that is no longer ready", async () => {
+  const resources = useExpertsStore(), drafts = useChatComposerDraftStore();
+  const option = resources.entries[0]!;
+  resources.snapshot = { ...expertSnapshot(), executionAvailable: true };
+  const prepare = vi.spyOn(resources, "execute").mockResolvedValue(false);
+  expect(await setup().select(option)).toBe(false);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(drafts.expert("new")).toBeNull();
+});
+it("prepares an explicitly named expert before selecting its exact ready version", async () => {
   const resources = useExpertsStore(), drafts = useChatComposerDraftStore();
   resources.snapshot = { ...expertSnapshot(), executionAvailable: true };
   let done!: (ready: boolean) => void;
   const prepare = vi.spyOn(resources, "execute").mockImplementation(() => new Promise(resolve => { done = resolve; }));
-  const flow = setup(), request = flow.select(expertEntry);
+  const flow = setup(), request = flow.select(expertEntry, { prepareIfNeeded: true });
   expect(flow.pending.value).toBe(true); expect(drafts.expert("new")).toBeNull();
   expect(drafts.texts.new).toBeUndefined();
-  expect(await flow.select(expertEntry)).toBe(false);
+  expect(await flow.select(expertEntry, { prepareIfNeeded: true })).toBe(false);
   resources.snapshot = { ...expertSnapshot({ ...expertEntry, state: "ready" }), executionAvailable: true };
   done(true);
   expect(await request).toBe(true);
@@ -70,7 +80,7 @@ it.each(["route", "context", "dispose"] as const)("does not apply a late prepare
   resources.snapshot = { ...expertSnapshot(), executionAvailable: true };
   let done!: (ready: boolean) => void;
   vi.spyOn(resources, "execute").mockImplementation(() => new Promise(resolve => { done = resolve; }));
-  const flow = setup(), request = flow.select(expertEntry);
+  const flow = setup(), request = flow.select(expertEntry, { prepareIfNeeded: true });
   if (change === "route") route.value.fullPath = "/chat/another";
   else if (change === "context") resources.contextId = expertTestId(3);
   else scopes[0]!.stop();
