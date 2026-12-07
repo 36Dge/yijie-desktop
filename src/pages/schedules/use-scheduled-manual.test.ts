@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import { effectScope, nextTick, reactive } from "vue";
 import { createScheduledTaskNativeClient } from "../../api/scheduled-task-native-client";
 import type { Requests } from "../../api/generated/scheduled-task-ipc-v2.gen";
@@ -12,8 +13,9 @@ vi.mock("../../stores/permission.store", () => ({ usePermissionStore: () => stor
 const cleanup: (() => void)[] = [];
 afterEach(() => cleanup.splice(0).forEach(f => f()));
 function harness() {
+  setActivePinia(createPinia());
   const chat = reactive({ context: { contextId: crypto.randomUUID() } as { contextId: string } | null });
-  const permission = reactive({ selectedTenantId: crypto.randomUUID() as string | null, isReady: true, hasCapability: () => true });
+  const permission = reactive({ selectedTenantId: crypto.randomUUID() as string | null, authorizationRevision: 1, isReady: true, hasCapability: () => true });
   stores.chat = chat; stores.permission = permission;
   const plan = { plan_id: crypto.randomUUID(), revision: 1, schedule_epoch: 1, definition: { name: "手动合成", content: "仅文本", rule: { frequency: "daily", time_zone: "Asia/Shanghai", local_time: "09:00" }, target: { mode: "dedicated_chat" } }, state: "paused", target_state: "unbound", effective_from: 1790000000, next_at: 1790038800, rule_version: 1, tzdb_version: "2026b" };
   const summary = { plan_id: plan.plan_id, name: "手动合成", revision: 1, raw_state: "paused", effective_state: "paused", target_mode: "dedicated_chat", target_state: "unbound" };

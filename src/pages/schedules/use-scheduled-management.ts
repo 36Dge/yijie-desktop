@@ -1,9 +1,10 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { createScheduledTaskNativeClient, ScheduledTaskNativeError } from "../../api/scheduled-task-native-client";
-import type { Requests, Responses, PlanCard, RecordRow, PlanCardOrder, FilterState, OperationCapabilities, IpcErrorCode, PlanMutation, PlanDetail } from "../../api/generated/scheduled-task-ipc-v2.gen";
+import type { Requests, Responses, PlanCardOrder, FilterState, OperationCapabilities, IpcErrorCode, PlanMutation, PlanDetail } from "../../api/generated/scheduled-task-ipc-v2.gen";
 import type { SavePlanRequest } from "../../domain/scheduled-plan-v2.generated";
 import { useChatStore } from "../../stores/chat.store";
 import { usePermissionStore } from "../../stores/permission.store";
+import { useScheduledListsStore } from "../../stores/scheduled-lists.store";
 import { onScheduledRunChanges } from "./scheduled-run-changes";
 
 type Command = keyof Requests;
@@ -11,8 +12,19 @@ type Pending = Readonly<{ id: string; scope: string; kind: "save"; payload: Save
 export function useScheduledManagement(client = createScheduledTaskNativeClient()) {
   const chat = useChatStore(); const permissions = usePermissionStore();
   const tab = ref("plans"); const search = ref(""); const state = ref<FilterState>("all"); const order = ref<PlanCardOrder>("created_desc"); const planFilter = ref<string | null>(null);
-  const cards = shallowRef<PlanCard[]>([]); const records = shallowRef<RecordRow[]>([]); const capabilities = shallowRef<OperationCapabilities | null>(null);
-  const cursor = ref<string>(); const loading = ref(false); const writing = ref(false); const error = ref<IpcErrorCode | null>(null); const notice = ref("");
+  const lists = useScheduledListsStore();
+  const filters = computed(() => ({ limit: 20, search: search.value.trim(), state: state.value }));
+  const planQuery = computed(() => ({ ...filters.value, order: order.value }));
+  const recordQuery = computed(() => ({ ...filters.value, ...(planFilter.value ? { plan_id: planFilter.value } : {}) }));
+  const planKey = computed(() => JSON.stringify(planQuery.value)), recordKey = computed(() => JSON.stringify(recordQuery.value));
+  const planPage = computed(() => lists.plans.get(planKey.value)), recordPage = computed(() => lists.records.get(recordKey.value));
+  const cards = computed(() => planPage.value?.items ?? []), records = computed(() => recordPage.value?.items ?? []);
+  const activeKey = computed(() => tab.value === "plans" ? planKey.value : recordKey.value);
+  const activePage = computed(() => tab.value === "plans" ? planPage.value : recordPage.value);
+  const cursor = computed(() => activePage.value?.next_cursor);
+  const capabilities = shallowRef<OperationCapabilities | null>(null);
+  const loading = ref(false); const writing = ref(false); const error = ref<IpcErrorCode | null>(null); const notice = ref("");
+  const initialLoading = computed(() => loading.value && !activePage.value);
   const success = ref("");
   const refreshVersion = ref(0);
   const pending = shallowRef<Pending | null>(null); const receipt = shallowRef<PlanDetail | null>(null);
@@ -30,46 +42,54 @@ export function useScheduledManagement(client = createScheduledTaskNativeClient(
   }
   let liveRequested = false, liveReading = false;
   async function refresh(more = false, live = false) {
+    if (disposed || (more && (loading.value || !cursor.value))) return;
+    clearTimeout(timer);
     const current = ++epoch;
+    const authority = lists.authority, selectedTab = tab.value, key = activeKey.value;
+    const isCurrent = () => current === epoch && authority === lists.authority && selectedTab === tab.value && key === activeKey.value;
     if (!live) error.value = null;
-    if (!context.value) { loading.value = false; return; }
+    if (!authority) { loading.value = false; return; }
     if (!live) loading.value = true;
     try {
       const caps = live ? capabilities.value : await call("schedule_operation_capabilities_v1", {});
-      if (current !== epoch || !caps) return;
+      if (!isCurrent() || !caps) return;
       capabilities.value = caps;
       if (!caps.save.available && caps.save.reason === "authority_missing") pending.value = null;
-      if (!caps.read.available) { cards.value = []; records.value = []; cursor.value = undefined; return; }
-      const common = { limit: 20, search: search.value.trim(), state: state.value };
-      // A live read replaces the loaded prefix as one snapshot, retaining filters, sort order and pagination.
+      if (!caps.read.available) { lists.clear(); return; }
+      // Replace the loaded prefix atomically so returning to a paginated list preserves its rows.
       async function readPages<T>(previous: T[], load: (after?: string) => Promise<{ items: T[]; next_cursor?: string }>) {
         const items = more ? previous.slice() : [];
         let after = more ? cursor.value : undefined;
         do {
           const page = await load(after);
-          if (current !== epoch) return;
+          if (!isCurrent()) return;
           items.push(...page.items);
           after = page.next_cursor;
-        } while (live && after && items.length < previous.length);
-        cursor.value = after;
-        return items;
+        } while (!more && after && items.length < previous.length);
+        return { items, next_cursor: after };
       }
-      if (tab.value === "plans") {
-        const items = await readPages(cards.value, after => call("schedule_list_plan_cards_v1", {
-          ...common, order:order.value, ...(after ? {cursor:after} : {}),
+      if (selectedTab === "plans") {
+        const page = await readPages(cards.value, after => call("schedule_list_plan_cards_v1", {
+          ...planQuery.value, ...(after ? {cursor:after} : {}),
         }));
-        if (current !== epoch || !items) return;
-        cards.value = items;
+        if (!isCurrent() || !page) return;
+        lists.rememberPlans(key, page);
       } else {
-        const items = await readPages(records.value, after => call("schedule_list_record_rows_v1", {
-          ...common, ...(planFilter.value ? {plan_id:planFilter.value} : {}), ...(after ? {cursor:after} : {}),
+        const page = await readPages(records.value, after => call("schedule_list_record_rows_v1", {
+          ...recordQuery.value, ...(after ? {cursor:after} : {}),
         }));
-        if (current !== epoch || !items) return;
-        records.value = items;
+        if (!isCurrent() || !page) return;
+        lists.rememberRecords(key, page);
       }
       refreshVersion.value++;
-    } catch (e) { if (current === epoch) error.value = errorCode(e); }
-    finally { if (current === epoch) loading.value = false; }
+    } catch (e) {
+      if (isCurrent()) {
+        error.value = errorCode(e);
+        if (["context_invalid", "permission_denied", "scope_denied", "storage_disabled"].includes(error.value)) {
+          lists.clear(); capabilities.value = null;
+        }
+      }
+    } finally { if (current === epoch) loading.value = false; }
   }
   async function refreshLive() {
     if (!liveRequested || liveReading || loading.value || writing.value || pending.value || disposed) return;
@@ -87,6 +107,12 @@ export function useScheduledManagement(client = createScheduledTaskNativeClient(
     void refreshLive();
   });
   watch([loading, writing, pending], () => { void refreshLive(); });
+  function refreshAfterMutation() {
+    // Other searches and the other tab can still contain a deleted or changed plan.
+    for (const key of lists.plans.keys()) if (tab.value !== "plans" || key !== activeKey.value) lists.plans.delete(key);
+    for (const key of lists.records.keys()) if (tab.value !== "records" || key !== activeKey.value) lists.records.delete(key);
+    return refresh();
+  }
   async function runPending(): Promise<boolean> {
     const action = pending.value;
     if (!action || action.scope !== scope.value || writing.value || !context.value) return false;
@@ -100,8 +126,10 @@ export function useScheduledManagement(client = createScheduledTaskNativeClient(
       pending.value = null;
       // A deleted plan remains in storage for history, but is not a visible management receipt.
       success.value = action.kind === "delete" ? "" : action.kind === "save" ? (result.state === "enabled" ? "定时任务已保存并开启" : "定时任务已保存") : result.state === "enabled" ? "定时任务已开启" : "定时任务已关闭";
-      receipt.value = action.kind === "delete" ? null : await call("schedule_get_plan_v1", { plan_id: result.plan_id }).catch(() => null);
-      await refresh(); return true;
+      const detail = action.kind === "delete" ? null : await call("schedule_get_plan_v1", { plan_id: result.plan_id }).catch(() => null);
+      if (disposed || action.scope !== scope.value) return false;
+      receipt.value = detail;
+      await refreshAfterMutation(); return true;
     } catch (e) {
       if (pending.value !== action) return false;
       const code = errorCode(e);
@@ -134,19 +162,21 @@ export function useScheduledManagement(client = createScheduledTaskNativeClient(
         receipt.value = action.kind === "delete" ? null : result.current_plan ?? null; pending.value = null;
         notice.value = "";
         success.value = action.kind === "delete" ? "" : "已确认操作结果，任务列表已更新";
-        await refresh();
+        await refreshAfterMutation();
       } else notice.value = "尚未查到回执，结果仍不确定。可再次查证，或明确重试同一请求。";
     } catch (e) { if (pending.value === action) error.value = errorCode(e); }
     finally { writing.value = false; }
   }
-  watch(scope, () => { pending.value = null; receipt.value = null; cards.value = []; records.value = []; notice.value = ""; }, { flush: "sync" });
+  watch(scope, () => { pending.value = null; receipt.value = null; notice.value = ""; }, { flush: "sync" });
   watch(() => permissions.isReady && !permissions.hasCapability("schedule.read"), revoked => { if (revoked) pending.value = null; }, { flush: "sync" });
-  watch(context, () => { epoch++; liveRequested = false; cards.value = []; records.value = []; cursor.value = undefined; capabilities.value = null; void refresh(); }, { immediate: true });
-  watch([tab, search, state, order, planFilter], () => {
-    epoch++; cursor.value = undefined; clearTimeout(timer);
-    loading.value = context.value !== null;
-    timer = setTimeout(() => { void refresh(); }, 220);
+  watch(() => lists.authority, () => { liveRequested = false; capabilities.value = null; void refresh(); }, { immediate: true, flush: "sync" });
+  watch([tab, activeKey, () => search.value.trim()], ([view, , text], [previousView, , previousText]) => {
+    if (view === previousView && text !== previousText) {
+      epoch++; clearTimeout(timer);
+      loading.value = lists.authority !== null;
+      timer = setTimeout(() => { void refresh(); }, 220);
+    } else void refresh();
   });
   onScopeDispose(() => { disposed = true; stopLive(); epoch++; clearTimeout(timer); pending.value = null; });
-  return { tab, search, state, order, planFilter, cards, records, capabilities, cursor, loading, writing, error, notice, success, refreshVersion, pending, receipt, context, canManage, call, refresh, save, mutate, queryReceipt, retryMutation: runPending };
+  return { tab, search, state, order, planFilter, cards, records, capabilities, cursor, loading, initialLoading, writing, error, notice, success, refreshVersion, pending, receipt, context, canManage, call, refresh, save, mutate, queryReceipt, retryMutation: runPending };
 }

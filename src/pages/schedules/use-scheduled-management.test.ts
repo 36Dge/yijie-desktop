@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import { effectScope, nextTick, reactive } from "vue";
 import { createScheduledTaskNativeClient } from "../../api/scheduled-task-native-client";
 import type { PlanCard, PlanCardPage, PlanCardQuery, Requests } from "../../api/generated/scheduled-task-ipc-v2.gen";
@@ -15,9 +16,10 @@ const plan = { plan_id: crypto.randomUUID(), revision: 1, schedule_epoch: 1, def
 const summary = { plan_id: plan.plan_id, name: definition.name, revision: 1, raw_state: "enabled" as const, effective_state: "enabled" as const, target_mode: "dedicated_chat" as const, target_state: "unbound" as const };
 const cleanup: (() => void)[] = [];
 afterEach(() => { cleanup.splice(0).forEach(f => f()); });
-function harness(listCards: (query: PlanCardQuery) => PlanCardPage = () => ({items:[]})) {
+function harness(listCards: (query: PlanCardQuery) => PlanCardPage | Promise<PlanCardPage> = () => ({items:[]})) {
+  setActivePinia(createPinia());
   const chat = reactive({ context: { contextId: crypto.randomUUID() } as {contextId:string} | null });
-  const permission = reactive({ selectedTenantId: scopeId as string | null, isReady: true, hasCapability: () => true });
+  const permission = reactive({ selectedTenantId: scopeId as string | null, authorizationRevision: 1, isReady: true, hasCapability: () => true });
   stores.chat = chat; stores.permission = permission;
   const calls: { command: string; request: Requests[keyof Requests] }[] = [];
   let uncertain = false; let observed = true; let deleted = false;
@@ -26,7 +28,7 @@ function harness(listCards: (query: PlanCardQuery) => PlanCardPage = () => ({ite
     let data: unknown;
     switch (command) {
       case "schedule_operation_capabilities_v1": data = Object.fromEntries(["read","save","manual","automatic","draft","single_run"].map(k => [k, { available: k === "read" || k === "save", reason: k === "read" || k === "save" ? "ready" : "candidate_disabled" }])); break;
-      case "schedule_list_plan_cards_v1": data = listCards((request as Requests["schedule_list_plan_cards_v1"]).payload); break;
+      case "schedule_list_plan_cards_v1": data = await listCards((request as Requests["schedule_list_plan_cards_v1"]).payload); break;
       case "schedule_get_plan_v1": data = { plan, summary }; break;
       case "schedule_save_active_plan_v1": if (uncertain) throw { schemaVersion: 1, requestId: request.requestId, code: "operation_unknown" }; data = plan; break;
       case "schedule_delete_plan_v1": deleted = true; if (uncertain) throw { schemaVersion: 1, requestId: request.requestId, code: "operation_unknown" }; data = { ...plan, state: "deleted" }; break;
@@ -58,6 +60,51 @@ it("updates a completed once plan and its next time without dropping loaded card
   expect(h.state.cards.value[0]!.summary.next_at).toBeUndefined();
   expect(h.state.cards.value).toHaveLength(23);
   expect(h.calls.slice(before).map(c=>c.command)).toEqual(["schedule_list_plan_cards_v1","schedule_list_plan_cards_v1"]);
+});
+it("restores only matching searches and replaces cached contents when a fresh read finishes", async () => {
+  const card: PlanCard = { summary, rule: definition.rule, content_preview: definition.content };
+  let current: PlanCardPage = { items: [card] };
+  let hold = false;
+  let finish!: (result: PlanCardPage) => void;
+  const h = harness(query => {
+    if (query.search) return { items: [] };
+    return hold ? new Promise(resolve => { finish = resolve; }) : current;
+  });
+  await vi.waitFor(() => expect(h.state.cards.value).toHaveLength(1));
+  h.state.search.value = "其他任务"; await nextTick();
+  expect(h.state.initialLoading.value).toBe(true);
+  expect(h.state.cards.value).toEqual([]);
+  await vi.waitFor(() => expect(h.state.loading.value).toBe(false));
+  hold = true;
+  h.state.search.value = ""; await nextTick();
+  expect(h.state.initialLoading.value).toBe(false);
+  expect(h.state.cards.value[0]?.summary.name).toBe(summary.name);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  current = { items: [{ ...card, summary: { ...summary, name: "已更新的任务" } }] };
+  finish(current);
+  await vi.waitFor(() => expect(h.state.cards.value[0]?.summary.name).toBe("已更新的任务"));
+});
+it("clears snapshots on loss of authority and ignores a late list read", async () => {
+  const page: PlanCardPage = { items: [{ summary, rule: definition.rule, content_preview: definition.content }] };
+  let hold = false;
+  let finish!: (result: PlanCardPage) => void;
+  const h = harness(() => hold ? new Promise(resolve => { finish = resolve; }) : page);
+  await vi.waitFor(() => expect(h.state.cards.value).toHaveLength(1));
+  hold = true;
+  const refresh = h.state.refresh();
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  h.permission.isReady = false;
+  expect(h.state.cards.value).toEqual([]);
+  finish(page); await refresh;
+  expect(h.state.cards.value).toEqual([]);
+  h.permission.authorizationRevision++;
+  h.chat.context = { contextId: crypto.randomUUID() };
+  h.permission.isReady = true;
+  expect(h.state.initialLoading.value).toBe(true);
+  expect(h.state.cards.value).toEqual([]);
+  await vi.waitFor(() => expect(h.calls.filter(c => c.command === "schedule_list_plan_cards_v1")).toHaveLength(3));
+  finish({ items: [] });
+  await vi.waitFor(() => expect(h.state.loading.value).toBe(false));
 });
 it("saves and enables in one native write without a separate authorization", async () => {
   const h = harness(); await vi.waitFor(() => expect(h.state.canManage.value).toBe(true));

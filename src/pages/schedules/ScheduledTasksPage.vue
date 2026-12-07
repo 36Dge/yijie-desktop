@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { scheduleModelLabel } from "../../domain/scheduled-task-ui";
 import { chatModelsEnabled, kimiK31Candidate } from "../../api/chat-model-client";
-import { readScheduleCreditRefusals, type ScheduleCreditRefusal } from "../../api/personal-sends";
+import { readScheduleCreditRefusals } from "../../api/personal-sends";
 import { personalLoginEnabled } from "../../authorization/personal-profile";
 import { formatCredits } from "../../api/turn-credits";
 import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
@@ -22,6 +22,7 @@ import ScheduledDeleteDialog from "../../components/schedules/ScheduledDeleteDia
 import ScheduledPlanForm from "../../components/schedules/ScheduledPlanForm.vue";
 import { CHAT_AUTHORITY_RETRY_KEY, CHAT_EXECUTION_PREPARE_KEY } from "../../authorization/chat-authority-recovery";
 import { usePermissionStore } from "../../stores/permission.store";
+import { useScheduledListsStore } from "../../stores/scheduled-lists.store";
 import { ScheduledTaskNativeError } from "../../api/scheduled-task-native-client";
 import type { PlanDefinition, PlanView, TimePreview, TimeRule } from "../../domain/scheduled-plan-v2.generated";
 import type { PlanCard, PlanSummary, RecordDetail, RecordRow } from "../../api/generated/scheduled-task-ipc-v2.gen";
@@ -32,22 +33,30 @@ import { useScheduledManual } from "./use-scheduled-manual";
 const router = useRouter(); const route = useRoute();
 const m = useScheduledManagement();
 const { tab, search, state, order, planFilter, cards, records, capabilities, cursor, loading, writing, error, notice, pending, receipt, context, canManage } = m;
-const creditHistory = shallowRef<ScheduleCreditRefusal[]>([]);
-const creditHistoryUnavailable = ref(false);
-const visibleCreditHistory = computed(() => creditHistory.value.filter(row => row.plan_name.includes(search.value.trim())));
-watch([tab, context, planFilter, loading], async ([activeTab, current, plan, listLoading], _, onCleanup) => {
+const lists = useScheduledListsStore();
+const creditHistory = computed(() => lists.credits.get(planFilter.value ?? ""));
+const creditHistoryUnavailable = computed(() => creditHistory.value === null);
+const creditLoading = ref(false);
+const visibleCreditHistory = computed(() => creditHistory.value?.filter(row => row.plan_name.includes(search.value.trim())) ?? []);
+watch([tab, () => lists.authority, planFilter, loading, () => capabilities.value?.read.available], async ([activeTab, authority, plan, listLoading, canRead], _, onCleanup) => {
   let active = true;
   onCleanup(() => { active = false; });
-  creditHistory.value = [];
-  creditHistoryUnavailable.value = false;
-  if (!personalLoginEnabled || activeTab !== "records" || !current || listLoading) return;
+  creditLoading.value = false;
+  const current = context.value;
+  if (!personalLoginEnabled || activeTab !== "records" || !authority || !current || !canRead || listLoading) return;
+  creditLoading.value = true;
   try {
     const rows = await readScheduleCreditRefusals(current, null, plan || null);
-    if (active) creditHistory.value = rows;
+    if (active && authority === lists.authority) lists.rememberCredits(plan ?? "", rows);
   } catch {
-    if (active) creditHistoryUnavailable.value = true;
-  }
+    if (active && authority === lists.authority) lists.rememberCredits(plan ?? "", null);
+  } finally { if (active) creditLoading.value = false; }
 }, { immediate: true });
+const showListSkeleton = computed(() => {
+  if (tab.value === "plans") return m.initialLoading.value;
+  if (records.value.length || visibleCreditHistory.value.length) return false;
+  return m.initialLoading.value || (personalLoginEnabled && creditHistory.value === undefined && (loading.value || creditLoading.value));
+});
 const permissions = usePermissionStore(); const message = useMessage();
 watch(m.success, value => { if (value) message.success(value); });
 const recoverAuthority = inject(CHAT_AUTHORITY_RETRY_KEY, async () => false);
@@ -328,7 +337,7 @@ onBeforeRouteLeave(() => {
       <NAlert v-if="runPending && !runReview && !runningAction" type="warning" role="alert" aria-label="本次运行待查证" title="本次运行待查证"><p>{{ runNotice }}</p><p v-if="runError">{{ executionError(runError) }}</p><NButton :disabled="runningAction || !context" @click="manual.query">查证本次原请求</NButton><NButton :disabled="runningAction || !context" @click="manual.retry">{{ runIntent?.grant && !runIntent.manualAttempted ? '继续本次运行' : '重试本次原请求' }}</NButton></NAlert>
       <NCard v-if="runResult && !manual.direct.value" title="本次运行" size="small" aria-label="本次运行记录"><p>{{ recordStatus(runResult.record) }}</p><div class="schedules-actions"><NButton @click="manual.refreshResult()">刷新运行结果</NButton><NButton @click="recordDetail = runResult; recordName = runResult.configuration?.name ?? '本次运行'">查看本次记录</NButton><NButton :disabled="runResult.record.kind !== 'run' || runResult.record.conversation.status !== 'available'" @click="openConversation(runResult)">查看完整对话</NButton></div></NCard>
       <NAlert v-if="error" type="error" role="alert">{{ scheduleError(error) }} <NButton v-if="!pending" size="small" :disabled="loading" @click="m.refresh()">刷新</NButton></NAlert>
-      <YjEmpty v-if="!context" title="管理授权尚未就绪" description="恢复授权后可读取与保存计划。管理页面不需要任务执行服务就绪。" icon="scheduledTask">
+      <YjEmpty v-if="!lists.authority" title="管理授权尚未就绪" description="恢复授权后可读取与保存计划。管理页面不需要任务执行服务就绪。" icon="scheduledTask">
         <template #actions><NButton @click="recoverAuthority">恢复授权</NButton></template>
       </YjEmpty>
       <YjEmpty v-else-if="unavailable" title="定时任务管理暂未开放" description="当前环境尚未开放此能力，请在受支持的环境中使用。" icon="scheduledTask" />
@@ -338,14 +347,14 @@ onBeforeRouteLeave(() => {
           <NTag v-if="planFilter" closable @close="planFilter = null">{{ planOptions.find(p => p.value === planFilter)?.label ?? '所选任务' }}</NTag>
           <NButton v-if="optionsCursor" size="tiny" :loading="optionsLoading" @click="loadOptions(true)">更多任务选项</NButton><NButton v-if="optionsError" size="tiny" @click="loadOptions()">{{ optionsError }} · 重试</NButton>
         </div>
-        <section id="scheduled-panel" role="tabpanel" tabindex="-1" :aria-labelledby="`scheduled-panel-tab-${tab}`" :aria-busy="loading">
+        <section id="scheduled-panel" role="tabpanel" tabindex="-1" :aria-labelledby="`scheduled-panel-tab-${tab}`" :aria-busy="loading || creditLoading">
           <NAlert v-if="tab === 'records' && creditHistoryUnavailable" type="warning">暂时无法读取积分不足的运行记录。</NAlert>
           <ul v-if="tab === 'records' && visibleCreditHistory.length" aria-label="积分不足的运行记录">
             <li v-for="row in visibleCreditHistory" :key="row.request_id">
               {{ timeLabel(row.recorded_at) }} · {{ row.plan_name }} · 未发送，当时余额为 {{ formatCredits(row.balance_hundredths) }} 积分
             </li>
           </ul>
-          <div v-if="loading && !(tab === 'plans' ? cards.length : records.length)" :class="tab === 'plans' ? 'schedules-plans' : 'schedules-record-skeleton'" aria-hidden="true">
+          <div v-if="showListSkeleton" :class="tab === 'plans' ? 'schedules-plans' : 'schedules-record-skeleton'" aria-hidden="true">
             <NSkeleton v-for="i in 4" :key="i" :height="tab === 'plans' ? 'var(--yj-layout-schedule-plan-skeleton-height)' : 'var(--yj-layout-schedule-record-row-height)'" />
           </div>
           <ScheduledEmptyState v-else-if="!(tab === 'plans' ? cards.length : records.length || visibleCreditHistory.length) && !error"

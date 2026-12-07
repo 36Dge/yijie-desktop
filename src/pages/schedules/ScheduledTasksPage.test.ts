@@ -13,6 +13,8 @@ import { CHAT_EXECUTION_PREPARE_KEY } from "../../authorization/chat-authority-r
 import type { GrantView, RunView } from "../../domain/scheduled-execution.generated";
 import type { PlanView, TimePreview } from "../../domain/scheduled-plan-v2.generated";
 import { timeLabel } from "../../domain/scheduled-task-ui";
+import * as personalSends from "../../api/personal-sends";
+import * as personalProfile from "../../authorization/personal-profile";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
@@ -21,6 +23,7 @@ afterEach(() => { disposers.splice(0).forEach(f => f()); document.body.innerHTML
 
 interface PageOptions {
   emptyLists?: boolean;
+  beforeListRead?: () => Promise<void> | undefined;
   failToggle?: boolean;
   manualReady?: boolean;
   failRun?: boolean | "operation_unknown";
@@ -30,7 +33,7 @@ interface PageOptions {
   previewTime?: () => TimePreview | Promise<TimePreview>;
 }
 
-async function page({ emptyLists = false, failToggle = false, manualReady = false, failRun = false, state = "paused", targetState = "unbound", previewTime,
+async function page({ emptyLists = false, beforeListRead, failToggle = false, manualReady = false, failRun = false, state = "paused", targetState = "unbound", previewTime,
   rule = { frequency: "daily", time_zone: "Asia/Shanghai", local_time: "23:00" } }: PageOptions = {}) {
   const plan: PlanView = { plan_id: crypto.randomUUID(), revision: 1, schedule_epoch: 1, definition: { name: "午夜闹铃", content: "整理每日摘要", rule, target: { mode: "dedicated_chat" } }, state, target_state: targetState, effective_from: 1790000000, rule_version: 1, tzdb_version: "2026b" };
   const summary: PlanSummary = { plan_id: plan.plan_id, name: plan.definition.name, revision: 1, raw_state: state, effective_state: state, target_mode: plan.definition.target.mode, target_state: targetState };
@@ -42,6 +45,7 @@ async function page({ emptyLists = false, failToggle = false, manualReady = fals
   let finishDelete: (() => void) | undefined;
   native.invoke.mockImplementation(async (command: string, args: { request: Requests[keyof Requests] }) => {
     const { request } = args; calls.push({ command, request });
+    if (beforeListRead && (command === "schedule_list_plan_cards_v1" || command === "schedule_list_record_rows_v1")) await beforeListRead();
     let data: unknown;
     switch (command) {
       case "schedule_operation_capabilities_v1": data = Object.fromEntries(["read", "save", "manual", "automatic", "draft", "single_run"].map(k => [k, { available: k === "read" || k === "save" || (k === "single_run" && manualReady), reason: k === "read" || k === "save" || (k === "single_run" && manualReady) ? "ready" : "candidate_disabled" }])); break;
@@ -74,11 +78,14 @@ async function page({ emptyLists = false, failToggle = false, manualReady = fals
   const permission = usePermissionStore(); permission.phase = "ready"; permission.selectedTenantId = crypto.randomUUID(); permission.authorizationRevision = 1;
   vi.spyOn(permission, "hasCapability").mockReturnValue(true);
   const chat = useChatStore(); chat.phase = "ready"; chat.context = { contextId: crypto.randomUUID(), expiresAtEpochSeconds: 2_000_000_000, allowedActions: ["read_sessions"] };
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/scheduled-tasks", component: ScheduledTasksPage }] });
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: "/scheduled-tasks", component: ScheduledTasksPage },
+    { path: "/settings", component: defineComponent(() => () => h("div", "设置")) },
+  ] });
   await router.push("/scheduled-tasks"); await router.isReady();
   const root = mount(defineComponent({ setup: () => () => h(NDialogProvider, null, { default: () => h(NMessageProvider, null, { default: () => h(RouterView) }) }) }), { attachTo: document.body, global: { plugins: [pinia, router], provide: { [CHAT_EXECUTION_PREPARE_KEY as symbol]: async () => true } } });
   disposers.push(() => root.unmount()); await flushPromises();
-  return { root, calls, detail, run, finishRun: () => finishRun?.(), finishDelete: () => finishDelete?.() };
+  return { root, router, calls, detail, run, finishRun: () => finishRun?.(), finishDelete: () => finishDelete?.() };
 }
 
 function dialogButton(label: string) {
@@ -177,6 +184,76 @@ it("offers the first plan form from the empty list and waits for results when sw
   await empty().get("button").trigger("click");
   await vi.waitFor(() => expect(empty().get("h2").text()).toBe("还没有定时任务"));
   expect(calls.some(call => call.command === "schedule_save_active_plan_v1" || call.command === "schedule_manual_run_v1")).toBe(false);
+});
+
+it.each([true, false])("keeps both previously read tabs visible during navigation and revalidation (empty=%s)", async emptyLists => {
+  let gate: Promise<void> | undefined;
+  let release!: () => void;
+  const hold = () => { gate = new Promise<void>(resolve => { release = resolve; }); };
+  const { root, router, calls } = await page({ emptyLists, beforeListRead: () => gate });
+  const panel = () => root.get("#scheduled-panel");
+  const expectContent = (tab: "plans" | "records") => {
+    expect(panel().find(".n-skeleton").exists()).toBe(false);
+    if (emptyLists) expect(panel().get("h2").text()).toBe(tab === "plans" ? "还没有定时任务" : "还没有执行记录");
+    else expect(panel().get(tab === "plans" ? ".schedule-plan-card" : ".scheduled-records__row").text()).toContain("午夜闹铃");
+  };
+  expectContent("plans");
+  hold();
+  await root.get("#scheduled-panel-tab-records").trigger("click");
+  await flushPromises();
+  expect(panel().find(".n-skeleton").exists()).toBe(true);
+  release(); await flushPromises();
+  expectContent("records");
+
+  hold();
+  await root.get("#scheduled-panel-tab-plans").trigger("click"); await flushPromises();
+  expectContent("plans");
+  await root.get("#scheduled-panel-tab-records").trigger("click"); await flushPromises();
+  expectContent("records");
+  await router.push("/settings"); await router.push("/scheduled-tasks"); await flushPromises();
+  expectContent("plans");
+  await root.get("#scheduled-panel-tab-records").trigger("click"); await flushPromises();
+  expectContent("records");
+  expect(panel().attributes("aria-busy")).toBe("true");
+  release(); await flushPromises();
+  expect(panel().attributes("aria-busy")).toBe("false");
+  expect(calls.filter(call => call.command === "schedule_list_record_rows_v1")).toHaveLength(3);
+});
+
+it("keeps credit-only execution history visible while the account records refresh", async () => {
+  vi.spyOn(personalProfile, "personalLoginEnabled", "get").mockReturnValue(true);
+  const row = { request_id: crypto.randomUUID(), plan_id: crypto.randomUUID(), plan_name: "晨间巡检", balance_hundredths: 0, recorded_at: 1790000000 };
+  const credits = vi.spyOn(personalSends, "readScheduleCreditRefusals").mockResolvedValue([row]);
+  const { root } = await page({ emptyLists: true });
+  await root.get("#scheduled-panel-tab-records").trigger("click"); await flushPromises();
+  const history = () => root.get('[aria-label="积分不足的运行记录"]');
+  expect(history().text()).toContain("晨间巡检");
+  await root.get("#scheduled-panel-tab-plans").trigger("click"); await flushPromises();
+  let release!: (rows: typeof row[]) => void;
+  credits.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  await root.get("#scheduled-panel-tab-records").trigger("click"); await flushPromises();
+  expect(history().text()).toContain("晨间巡检");
+  expect(root.find(".n-skeleton").exists()).toBe(false);
+  expect(root.find(".schedule-empty").exists()).toBe(false);
+  release([]); await flushPromises();
+  expect(root.get(".schedule-empty h2").text()).toBe("还没有执行记录");
+});
+
+it("keeps confirmed empty records visible when the supplementary history is unavailable", async () => {
+  vi.spyOn(personalProfile, "personalLoginEnabled", "get").mockReturnValue(true);
+  vi.spyOn(personalSends, "readScheduleCreditRefusals").mockRejectedValue(new Error("暂时无法读取"));
+  const beforeListRead = vi.fn<() => Promise<void> | undefined>();
+  const { root } = await page({ emptyLists: true, beforeListRead });
+  const records = root.get("#scheduled-panel-tab-records");
+  await records.trigger("click"); await flushPromises();
+  expect(root.get("#scheduled-panel").text()).toContain("暂时无法读取积分不足的运行记录");
+  await root.get("#scheduled-panel-tab-plans").trigger("click"); await flushPromises();
+  let release!: () => void;
+  beforeListRead.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  await records.trigger("click"); await flushPromises();
+  expect(root.get(".schedule-empty h2").text()).toBe("还没有执行记录");
+  expect(root.find(".n-skeleton").exists()).toBe(false);
+  release(); await flushPromises();
 });
 
 it("shows a clear-filter action for an empty search and restores the first-use action after clearing", async () => {
