@@ -64,7 +64,7 @@ function submit() {
       </div>
       <div class="workflow-create-dialog__actions">
         <NButton @click="cancel">取消</NButton>
-        <NButton attr-type="submit" type="primary" :disabled="!valid">进入临时画布</NButton>
+        <NButton attr-type="submit" type="primary" :bordered="false" :disabled="!valid">进入临时画布</NButton>
       </div>
     </form>
     </NCard>

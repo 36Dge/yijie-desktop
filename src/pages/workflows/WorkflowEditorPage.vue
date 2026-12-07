@@ -86,7 +86,7 @@ onBeforeUnmount(() => { disconnect(); decideLeave(true); });
     </template>
     <NModal v-if="confirmLeave" show preset="dialog" title="离开临时画布？" aria-label="离开临时画布？" :show-icon="false" :closable="false"
       :mask-closable="false" @esc="decideLeave(false)">
-      离开后，本次工作流的名称、节点和连线都不会保存。
+      工作流目前仅供预览体验，暂不支持保存。离开画布后，本次编辑的内容将无法恢复。
       <template #action>
         <button type="button" class="workflow-showcase-control yj-control" @click="decideLeave(false)">继续编辑</button>
         <button type="button" class="workflow-showcase-control yj-control" @click="decideLeave(true)">离开</button>
